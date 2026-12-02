@@ -21,11 +21,12 @@ Write-Host "==========================================================" -Foregro
 New-Item -ItemType Directory -Force -Path $CatalogDir | Out-Null
 Copy-Item -Path $ManifestSrc -Destination (Join-Path $CatalogDir "manifest.xml") -Force
 
-# 2. Đăng ký Developer Registry (dự phòng)
+# 2. Dọn đăng ký Developer Registry cũ (tránh trùng lặp ID với Shared Folder)
 $wefDevKey = "HKCU:\Software\Microsoft\Office\16.0\WEF\Developer"
-if (-not (Test-Path $wefDevKey)) { New-Item -Path $wefDevKey -Force | Out-Null }
-Remove-ItemProperty -Path $wefDevKey -Name $OldLocalGuid -ErrorAction SilentlyContinue
-New-ItemProperty -Path $wefDevKey -Name $AddinGuid -Value $ManifestSrc -PropertyType String -Force | Out-Null
+if (Test-Path $wefDevKey) {
+    Remove-ItemProperty -Path $wefDevKey -Name $OldLocalGuid -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $wefDevKey -Name $AddinGuid -ErrorAction SilentlyContinue
+}
 
 # 3. Tạo Shared Folder & đăng ký TrustedCatalogs (hiển thị mục "Shared Folder" / "Thư mục dùng chung" trong Word)
 $existingShare = Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue

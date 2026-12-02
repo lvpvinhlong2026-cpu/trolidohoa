@@ -45,11 +45,6 @@
             <OfficeTab id="TabHome">
               <Group id="LVP.MathGraphicsGroup">
                 <Label resid="CommandsGroup.Label" />
-                <Icon>
-                  <bt:Image size="16" resid="Icon.16x16" />
-                  <bt:Image size="32" resid="Icon.32x32" />
-                  <bt:Image size="80" resid="Icon.80x80" />
-                </Icon>
                 <Control xsi:type="Button" id="LVP.OpenTaskpaneButton">
                   <Label resid="TaskpaneButton.Label" />
                   <Supertip>
@@ -84,12 +79,12 @@
         <bt:Url id="Taskpane.Url" DefaultValue="https://trolidohoa-three.vercel.app/word-addin.html" />
       </bt:Urls>
       <bt:ShortStrings>
-        <bt:String id="GetStarted.Title" DefaultValue="Trợ Lý Đồ Họa Toán Học đã sẵn sàng!" />
+        <bt:String id="GetStarted.Title" DefaultValue="Trợ Lý Đồ Họa sẵn sàng!" />
         <bt:String id="CommandsGroup.Label" DefaultValue="Đồ họa Toán" />
         <bt:String id="TaskpaneButton.Label" DefaultValue="Trợ Lý Đồ Họa" />
       </bt:ShortStrings>
       <bt:LongStrings>
-        <bt:String id="GetStarted.Description" DefaultValue="Nhấn vào nút Trợ Lý Đồ Họa trên tab Trang chủ (Home) để vẽ đồ thị, bảng biến thiên và chèn ảnh 300 DPI vào Word." />
+        <bt:String id="GetStarted.Description" DefaultValue="Nhấn vào nút Trợ Lý Đồ Họa trên tab Home để vẽ đồ thị, bảng biến thiên và chèn ảnh 300 DPI vào Word." />
         <bt:String id="TaskpaneButton.Tooltip" DefaultValue="Mở bảng điều khiển Trợ Lý Đồ Họa Toán Học (300 DPI)" />
       </bt:LongStrings>
     </Resources>
