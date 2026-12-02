@@ -4,8 +4,10 @@
 
 1. CÀI ĐẶT NHANH (1 CHẠM):
    - Nháy đúp vào file: word-addin\CAI_DAT_WORD_ADDIN.bat
-   - Mở Microsoft Word -> Vào tab Insert (Chèn) -> Add-ins -> My Add-ins.
-   - Chọn mục "Developer Add-ins" -> Chọn "Trợ Lý Đồ Họa Toán Học".
+     (Nếu Windows hỏi quyền Administrator, bấm Yes/Có để tạo Shared Folder cho Word).
+   - Đóng hoàn toàn Microsoft Word (nếu đang mở) rồi mở lại.
+   - Vào tab Insert (Chèn) -> Add-ins (Tiện ích bổ sung) -> My Add-ins (Tiện ích của tôi).
+   - Chọn tab "SHARED FOLDER" (Thư mục dùng chung) -> Chọn "Trợ Lý Đồ Họa Toán Học" -> bấm Add.
    - Nút "Trợ Lý Đồ Họa" sẽ xuất hiện trên tab Home (Trang chủ) của Word.
 
    * Lưu ý: Với Word Online (trên trình duyệt), vào Insert -> Add-ins ->
