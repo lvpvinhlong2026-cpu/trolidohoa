@@ -59,6 +59,8 @@ const CombinedGeometryTab = lazy(() => import('./components/CombinedGeometryTab'
 const TrigAngleTool = lazy(() => import('./components/TrigAngleTool'));
 const StatisticsChartTool = lazy(() => import('./components/StatisticsChartTool'));
 const ProbabilityTreeTool = lazy(() => import('./components/ProbabilityTreeTool'));
+const ProbabilityTreeEditor = lazy(() => import('./components/ProbabilityTreeEditor'));
+const AnalysisTreeEditor = lazy(() => import('./components/AnalysisTreeEditor'));
 const Geogebra3DTool = lazy(() => import('./components/Geogebra3DTool'));
 const SimulationGenerator = lazy(() => import('./components/SimulationGenerator'));
 const UserGuide = lazy(() => import('./components/UserGuide'));
@@ -73,7 +75,7 @@ export default function App() {
   });
 
   // 2. Trạng thái các tab con bên trong các phân hệ chuyên sâu
-  const [statsSubTool, setStatsSubTool] = useState<'statistics' | 'tree'>('statistics');
+  const [statsSubTool, setStatsSubTool] = useState<'statistics' | 'tree' | 'prob_tree_latex' | 'analysis_tree'>('statistics');
   const [space3dSubTool, setSpace3dSubTool] = useState<'geogebra' | 'simulation'>('geogebra');
 
   // 3. Trạng thái tài liệu Artboard Document
@@ -491,8 +493,12 @@ export default function App() {
                 <div className={activeTab === 'stats_prob' ? 'block animate-fade-in' : 'hidden'}>
                   {statsSubTool === 'statistics' ? (
                     <StatisticsChartTool />
-                  ) : (
+                  ) : statsSubTool === 'tree' ? (
                     <ProbabilityTreeTool />
+                  ) : statsSubTool === 'prob_tree_latex' ? (
+                    <ProbabilityTreeEditor />
+                  ) : (
+                    <AnalysisTreeEditor />
                   )}
                 </div>
               )}

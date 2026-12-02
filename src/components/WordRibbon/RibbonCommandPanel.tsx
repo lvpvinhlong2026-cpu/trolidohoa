@@ -33,6 +33,8 @@ import {
   PieChart,
   BarChart2,
   GitFork,
+  GitBranch,
+  Workflow,
   CheckSquare,
   Lock,
   ArrowUp,
@@ -81,8 +83,8 @@ export interface RibbonCommandPanelProps {
   bbtIsBold?: boolean;
   bbtStroke?: number;
   gspActiveTool?: string;
-  statsTool?: 'statistics' | 'tree';
-  onSetStatsTool?: (tool: 'statistics' | 'tree') => void;
+  statsTool?: 'statistics' | 'tree' | 'prob_tree_latex' | 'analysis_tree';
+  onSetStatsTool?: (tool: 'statistics' | 'tree' | 'prob_tree_latex' | 'analysis_tree') => void;
   space3dTool?: 'geogebra' | 'simulation';
   onSetSpace3dTool?: (tool: 'geogebra' | 'simulation') => void;
 }
@@ -1082,6 +1084,30 @@ export default function RibbonCommandPanel({
                 <GitFork size={20} className="mb-1 text-[#0F6CBD]" />
                 <span className="text-[11px] leading-tight">Cây Xác suất</span>
                 <span className="text-[9px] text-[#605E5C]">Định lý Bayes (L12)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSetStatsTool?.('prob_tree_latex')}
+                className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
+                  statsTool === 'prob_tree_latex' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                }`}
+              >
+                <GitBranch size={20} className="mb-1 text-emerald-600" />
+                <span className="text-[11px] leading-tight">Sơ Đồ Hình Cây</span>
+                <span className="text-[9px] text-[#605E5C]">Xác suất LaTeX</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSetStatsTool?.('analysis_tree')}
+                className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
+                  statsTool === 'analysis_tree' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                }`}
+              >
+                <Workflow size={20} className="mb-1 text-sky-600" />
+                <span className="text-[11px] leading-tight">Phân Tích Đi Xuống</span>
+                <span className="text-[9px] text-[#605E5C]">Sơ đồ chứng minh</span>
               </button>
 
               <button
