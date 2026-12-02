@@ -11,6 +11,14 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          wordAddin: path.resolve(__dirname, 'word-addin.html'),
+        },
+      },
+    },
     server: {
       fs: {
         allow: ['..'],

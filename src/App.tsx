@@ -352,6 +352,18 @@ export default function App() {
 
         {/* Bên phải: Các nút dạng Pill bo tròn thanh lịch */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Mở nhanh Word Add-in & AI cân chỉnh mẫu */}
+          <a
+            href="/word-addin.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-[26px] px-2.5 rounded-full text-xs font-semibold bg-[#0d7377] hover:bg-[#0a5c5f] text-white shadow-2xs flex items-center gap-1 cursor-pointer transition-colors"
+            title="Mở giao diện Word Add-in & AI cân chỉnh theo mẫu"
+          >
+            <Sparkles size={12} />
+            <span>Word Add-in</span>
+          </a>
+
           {/* Cài đặt */}
           <button
             type="button"

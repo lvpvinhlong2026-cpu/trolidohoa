@@ -1,0 +1,864 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  TrendingUp,
+  Table,
+  ImagePlus,
+  CheckCircle2,
+  AlertCircle,
+  Copy,
+  Download,
+  ExternalLink,
+  ScanText,
+  Sparkles,
+  FileCheck2,
+  ClipboardPaste,
+  Wand2,
+  ChevronDown,
+  ChevronUp,
+  Upload,
+  X,
+  Loader2
+} from 'lucide-react';
+import {
+  analyzeFunction,
+  parseFunctionCoeffs,
+  renderBBTToCanvas
+} from '../utils/bbtEngine';
+import {
+  GraphConfig,
+  renderGraphToCanvas
+} from '../utils/functionGraphEngine';
+import { cropCanvasWithMargin } from '../utils/wordAutoCropExport';
+import {
+  AiCalibrationResult,
+  calibrateStyleFromSampleImage,
+  fileToDataUrl
+} from '../utils/aiStyleCalibrator';
+import { MATH_FONT_FAMILIES, MathFontChoice, MathStrokeChoice } from '../components/MathFontSelector';
+import {
+  getSelectedTextFromWord,
+  initOffice,
+  insertPngBlobIntoWord,
+  normalizeWordMathExpression,
+  OfficeStatus
+} from './officeBridge';
+
+type AddinTab = 'graph' | 'bbt' | 'more';
+
+const PRESET_FUNCTIONS = [
+  { label: 'Bậc 3', expr: 'x^3 - 3x + 2' },
+  { label: 'Trùng phương', expr: 'x^4 - 2x^2 - 3' },
+  { label: 'Phân thức 1/1', expr: '(2x - 1)/(x - 1)' },
+  { label: 'Phân thức 2/1', expr: '(x^2 - 2x + 2)/(x - 1)' },
+  { label: 'Parabol', expr: 'x^2 - 4x + 3' },
+];
+
+export default function WordAddinApp() {
+  const [officeStatus, setOfficeStatus] = useState<OfficeStatus>({ ready: false, isWordHost: false });
+  const [activeTab, setActiveTab] = useState<AddinTab>('graph');
+  const [expression, setExpression] = useState<string>('x^3 - 3x + 2');
+
+  // Tùy chọn đồ thị
+  const [showGrid, setShowGrid] = useState<boolean>(true);
+  const [showExtrema, setShowExtrema] = useState<boolean>(true);
+  const [showIntersections, setShowIntersections] = useState<boolean>(true);
+  const [showAsymptotes, setShowAsymptotes] = useState<boolean>(true);
+  const [axisBounds, setAxisBounds] = useState<{ xMin: number; xMax: number; yMin: number; yMax: number }>({
+    xMin: -5,
+    xMax: 5,
+    yMin: -5,
+    yMax: 5,
+  });
+  const [curveColor, setCurveColor] = useState<string>('#000000');
+  const [showExtremaDots, setShowExtremaDots] = useState<boolean>(false);
+  const [isBoldLabels, setIsBoldLabels] = useState<boolean>(true);
+  const [isItalicLabels, setIsItalicLabels] = useState<boolean>(true);
+
+  // Tùy chọn chung (Phông & Nét)
+  const [fontChoice, setFontChoice] = useState<MathFontChoice>('times');
+  const [strokeChoice, setStrokeChoice] = useState<MathStrokeChoice>('standard');
+
+  // Trạng thái AI Cân chỉnh theo mẫu tải lên
+  const [showAiPanel, setShowAiPanel] = useState<boolean>(false);
+  const [sampleImageDataUrl, setSampleImageDataUrl] = useState<string | null>(null);
+  const [detectExpression, setDetectExpression] = useState<boolean>(true);
+  const [isCalibrating, setIsCalibrating] = useState<boolean>(false);
+  const [aiResult, setAiResult] = useState<AiCalibrationResult | null>(null);
+
+  // Tùy chọn chèn Word
+  const [widthCm, setWidthCm] = useState<number>(8);
+  const [isBusy, setIsBusy] = useState<boolean>(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
+
+  // Ảnh upload/clipboard ở tab "Khác"
+  const [customImageBlob, setCustomImageBlob] = useState<Blob | null>(null);
+  const [customImageUrl, setCustomImageUrl] = useState<string | null>(null);
+
+  const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const bbtCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  // Khởi tạo Office.js khi mount
+  useEffect(() => {
+    initOffice().then((status) => {
+      setOfficeStatus(status);
+    });
+  }, []);
+
+  // Vẽ lại Đồ thị 2D khi tham số thay đổi
+  useEffect(() => {
+    if (activeTab !== 'graph' || !graphCanvasRef.current) return;
+    try {
+      setRenderError(null);
+      const parsed = parseFunctionCoeffs(expression || 'x^3 - 3x + 2');
+      let graphType: GraphConfig['type'] = 'cubic';
+      let a = parsed.a;
+      let b = parsed.b;
+      let c = parsed.c;
+      const d = parsed.d;
+      const e = parsed.e;
+
+      if (parsed.type === 'rational_1_1') {
+        graphType = 'rational';
+      } else if (parsed.type === 'rational_2_1') {
+        graphType = 'rational_2_1';
+      } else if (parsed.type === 'quartic') {
+        graphType = 'quartic';
+      } else if (parsed.type === 'cubic' && Math.abs(parsed.a) < 1e-9 && Math.abs(parsed.b) > 1e-9) {
+        graphType = 'quadratic';
+        a = parsed.b;
+        b = parsed.c;
+        c = parsed.d;
+      }
+
+      const curveWidth = strokeChoice === 'thin' ? 1.8 : strokeChoice === 'bold' ? 3.2 : 2.5;
+      const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
+
+      const config: GraphConfig = {
+        type: graphType,
+        a,
+        b,
+        c,
+        d,
+        e,
+        xMin: axisBounds.xMin,
+        xMax: axisBounds.xMax,
+        yMin: axisBounds.yMin,
+        yMax: axisBounds.yMax,
+        showGrid,
+        showExtrema,
+        showIntersections,
+        showAsymptotes,
+        showExtremaDots,
+        fontFamily,
+        curveWidth,
+        curveColor,
+        isBoldLabels,
+        isItalic: isItalicLabels,
+      };
+
+      renderGraphToCanvas(config, graphCanvasRef.current, 2.4, {
+        width: 420,
+        height: 360,
+        fontFamily,
+      });
+    } catch (err: any) {
+      setRenderError(err?.message || 'Không thể phân tích biểu thức hàm số.');
+    }
+  }, [
+    activeTab,
+    expression,
+    showGrid,
+    showExtrema,
+    showIntersections,
+    showAsymptotes,
+    showExtremaDots,
+    axisBounds,
+    curveColor,
+    isBoldLabels,
+    isItalicLabels,
+    fontChoice,
+    strokeChoice,
+  ]);
+
+  // Vẽ lại Bảng biến thiên khi tham số thay đổi
+  useEffect(() => {
+    if (activeTab !== 'bbt' || !bbtCanvasRef.current) return;
+    try {
+      setRenderError(null);
+      const bbtData = analyzeFunction(expression || 'x^3 - 3x + 2');
+      const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
+      renderBBTToCanvas(bbtData, bbtCanvasRef.current, 2.4, {
+        fontFamily,
+        strokeChoice,
+        isBold: true,
+      });
+    } catch (err: any) {
+      setRenderError(err?.message || 'Không thể lập bảng biến thiên cho biểu thức này.');
+    }
+  }, [activeTab, expression, fontChoice, strokeChoice]);
+
+  // Lấy hàm số đang bôi đen trong Word
+  const handleReadFromWord = async () => {
+    try {
+      const text = await getSelectedTextFromWord();
+      if (!text) {
+        showToast('Hãy bôi đen một hàm số trong Word (vd: y = x^3 - 3x + 2) rồi bấm lại.', 'info');
+        return;
+      }
+      const normalized = normalizeWordMathExpression(text);
+      setExpression(normalized);
+      showToast(`Đã nhận biểu thức: ${normalized}`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Không thể đọc vùng chọn từ Word.', 'error');
+    }
+  };
+
+  // Lấy Blob ảnh 300 DPI của tab hiện tại
+  const getCurrentExportBlob = async (): Promise<Blob> => {
+    if (activeTab === 'more') {
+      if (!customImageBlob) {
+        throw new Error('Chưa có ảnh nào được chọn hoặc dán.');
+      }
+      return customImageBlob;
+    }
+
+    const canvas = activeTab === 'graph' ? graphCanvasRef.current : bbtCanvasRef.current;
+    if (!canvas) {
+      throw new Error('Không tìm thấy vùng vẽ để xuất ảnh.');
+    }
+    const cropped = await cropCanvasWithMargin(canvas, 24, 300);
+    return cropped.blob;
+  };
+
+  // Chèn trực tiếp vào tài liệu Word
+  const handleInsertToWord = async () => {
+    setIsBusy(true);
+    try {
+      const blob = await getCurrentExportBlob();
+      const res = await insertPngBlobIntoWord(blob, {
+        widthCm: widthCm > 0 ? widthCm : undefined,
+        location: 'replace',
+      });
+      showToast(res.message, res.mode === 'word' ? 'success' : 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Lỗi khi chèn ảnh vào Word.', 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Sao chép 300 DPI vào Clipboard
+  const handleCopyClipboard = async () => {
+    setIsBusy(true);
+    try {
+      const blob = await getCurrentExportBlob();
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+        showToast('Đã sao chép ảnh 300 DPI vào Clipboard!', 'success');
+      } else {
+        showToast('Trình duyệt không hỗ trợ Clipboard API.', 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Không thể sao chép ảnh.', 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Tải file PNG 300 DPI
+  const handleDownloadPng = async () => {
+    setIsBusy(true);
+    try {
+      const blob = await getCurrentExportBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `DoHoaToan_${activeTab}_300dpi.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Đã tải ảnh PNG 300 DPI.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Không thể tải ảnh.', 'error');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Dán ảnh từ Clipboard vào tab Khác
+  const handlePasteFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        showToast('Trình duyệt không cho phép đọc Clipboard tự động. Hãy chọn tệp ảnh.', 'info');
+        return;
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          if (customImageUrl) URL.revokeObjectURL(customImageUrl);
+          setCustomImageBlob(blob);
+          setCustomImageUrl(URL.createObjectURL(blob));
+          showToast('Đã nạp ảnh từ Clipboard! Bấm "Chèn vào Word" bên dưới.', 'success');
+          return;
+        }
+      }
+      showToast('Không tìm thấy hình ảnh nào trong Clipboard.', 'info');
+    } catch {
+      showToast('Vui lòng cấp quyền Clipboard hoặc dùng nút Chọn ảnh từ máy.', 'info');
+    }
+  };
+
+  const handleSelectImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (customImageUrl) URL.revokeObjectURL(customImageUrl);
+    setCustomImageBlob(file);
+    setCustomImageUrl(URL.createObjectURL(file));
+    showToast(`Đã nạp ảnh: ${file.name}`, 'success');
+  };
+
+  // Xử lý tải ảnh mẫu cho AI cân chỉnh
+  const handleSelectSampleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setSampleImageDataUrl(dataUrl);
+      setAiResult(null);
+      showToast(`Đã nạp ảnh mẫu: ${file.name}`, 'info');
+    } catch (err: any) {
+      showToast(err?.message || 'Không thể đọc ảnh mẫu.', 'error');
+    }
+  };
+
+  // Dán ảnh mẫu từ Clipboard cho AI cân chỉnh
+  const handlePasteSampleFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        showToast('Trình duyệt không cho phép đọc Clipboard. Vui lòng chọn file ảnh.', 'info');
+        return;
+      }
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const dataUrl = await fileToDataUrl(blob);
+          setSampleImageDataUrl(dataUrl);
+          setAiResult(null);
+          showToast('Đã dán ảnh mẫu từ Clipboard!', 'info');
+          return;
+        }
+      }
+      showToast('Không tìm thấy ảnh nào trong Clipboard.', 'info');
+    } catch {
+      showToast('Vui lòng dùng nút "Tải ảnh mẫu" từ máy tính.', 'info');
+    }
+  };
+
+  // Gọi AI phân tích & cân chỉnh theo ảnh mẫu
+  const handleRunAiCalibration = async () => {
+    if (!sampleImageDataUrl) {
+      showToast('Vui lòng tải lên hoặc dán một ảnh mẫu trước.', 'info');
+      return;
+    }
+    setIsCalibrating(true);
+    try {
+      const result = await calibrateStyleFromSampleImage({
+        imageDataUrl: sampleImageDataUrl,
+        currentTab: activeTab === 'bbt' ? 'bbt' : 'graph',
+        detectExpression,
+      });
+
+      setFontChoice(result.fontChoice);
+      setStrokeChoice(result.strokeChoice);
+      if (typeof result.showGrid === 'boolean') setShowGrid(result.showGrid);
+      if (typeof result.showExtrema === 'boolean') setShowExtrema(result.showExtrema);
+      if (typeof result.showIntersections === 'boolean') setShowIntersections(result.showIntersections);
+      if (typeof result.showAsymptotes === 'boolean') setShowAsymptotes(result.showAsymptotes);
+      if (typeof result.showExtremaDots === 'boolean') setShowExtremaDots(result.showExtremaDots);
+      if (typeof result.isBoldLabels === 'boolean') setIsBoldLabels(result.isBoldLabels);
+      if (typeof result.isItalic === 'boolean') setIsItalicLabels(result.isItalic);
+      if (result.curveColor) setCurveColor(result.curveColor);
+      if (
+        typeof result.xMin === 'number' &&
+        typeof result.xMax === 'number' &&
+        typeof result.yMin === 'number' &&
+        typeof result.yMax === 'number'
+      ) {
+        setAxisBounds({
+          xMin: result.xMin,
+          xMax: result.xMax,
+          yMin: result.yMin,
+          yMax: result.yMax,
+        });
+      }
+      if (result.recommendedWidthCm) {
+        setWidthCm(result.recommendedWidthCm);
+      }
+      if (detectExpression && result.expression) {
+        setExpression(result.expression);
+      }
+      if (result.detectedKind === 'bbt' || result.detectedKind === 'graph') {
+        setActiveTab(result.detectedKind);
+      }
+
+      setAiResult(result);
+      showToast('AI đã cân chỉnh xong theo mẫu tải lên!', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Lỗi khi gọi AI cân chỉnh theo mẫu.', 'error');
+    } finally {
+      setIsCalibrating(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f3f2f1] text-slate-800 font-sans text-xs select-none">
+      {/* Header Word Add-in */}
+      <header className="bg-[#0d7377] text-white px-3 py-2 flex items-center justify-between shadow-sm shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Sparkles className="w-4 h-4 text-teal-200 shrink-0" />
+          <div className="truncate">
+            <h1 className="font-bold text-[13px] leading-tight truncate">Trợ Lý Đồ Họa Toán</h1>
+            <div className="flex items-center gap-1.5 text-[10px] text-teal-100">
+              <span
+                className={`inline-block w-1.5 h-1.5 rounded-full ${
+                  officeStatus.isWordHost ? 'bg-emerald-300' : 'bg-amber-300'
+                }`}
+              />
+              <span>
+                {officeStatus.isWordHost ? 'Đã kết nối Microsoft Word' : 'Chế độ xem trước Web'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <a
+          href="/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Mở ứng dụng đầy đủ trên trình duyệt"
+          className="flex items-center gap-1 px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[11px] font-medium transition-colors shrink-0"
+        >
+          <span>Bản đầy đủ</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
+      </header>
+
+      {/* Thanh Tab gọn cho Taskpane */}
+      <nav className="bg-white border-b border-slate-200 flex shrink-0">
+        <button
+          onClick={() => setActiveTab('graph')}
+          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+            activeTab === 'graph'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5" />
+          <span>Đồ thị 2D</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('bbt')}
+          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+            activeTab === 'bbt'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Table className="w-3.5 h-3.5" />
+          <span>Bảng biến thiên</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('more')}
+          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+            activeTab === 'more'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <ImagePlus className="w-3.5 h-3.5" />
+          <span>Chèn ảnh</span>
+        </button>
+      </nav>
+
+      {/* Thông báo Toast */}
+      {toast && (
+        <div
+          className={`mx-2.5 mt-2 px-2.5 py-2 rounded-md border flex items-start gap-2 text-[11px] shadow-sm ${
+            toast.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : toast.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-sky-50 border-sky-200 text-sky-800'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          )}
+          <span className="leading-snug">{toast.text}</span>
+        </div>
+      )}
+
+      {/* Nội dung chính */}
+      <main className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {(activeTab === 'graph' || activeTab === 'bbt') && (
+          <>
+            {/* Ô nhập hàm số + nút Đọc từ Word */}
+            <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-semibold text-slate-700 text-[11px]">
+                  Biểu thức hàm số y = f(x)
+                </label>
+                {officeStatus.isWordHost && (
+                  <button
+                    onClick={handleReadFromWord}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[10px] font-semibold transition-colors"
+                    title="Lấy biểu thức đang bôi đen trong Word"
+                  >
+                    <ScanText className="w-3 h-3" />
+                    <span>Đọc từ Word</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="text"
+                value={expression}
+                onChange={(e) => setExpression(e.target.value)}
+                placeholder="VD: x^3 - 3x + 2 hoặc (2x-1)/(x-1)"
+                className="w-full px-2.5 py-1.5 rounded border border-slate-300 focus:border-[#0d7377] focus:ring-1 focus:ring-[#0d7377] outline-none font-mono text-[12px] bg-slate-50"
+              />
+
+              {/* Mẫu nhanh */}
+              <div className="flex flex-wrap gap-1">
+                {PRESET_FUNCTIONS.map((p) => (
+                  <button
+                    key={p.label}
+                    onClick={() => setExpression(p.expr)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                      expression === p.expr
+                        ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* AI Cân chỉnh theo mẫu tải lên */}
+            <div className="bg-white rounded-lg border border-teal-200/80 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAiPanel((prev) => !prev)}
+                className="w-full px-2.5 py-2 flex items-center justify-between bg-gradient-to-r from-teal-50/90 to-sky-50/70 hover:from-teal-50 hover:to-sky-100/70 transition-colors"
+              >
+                <span className="flex items-center gap-1.5 font-bold text-[11px] text-[#0d7377]">
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>AI cân chỉnh theo mẫu tải lên</span>
+                </span>
+                {showAiPanel ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-[#0d7377]" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#0d7377]" />
+                )}
+              </button>
+
+              {showAiPanel && (
+                <div className="p-2.5 space-y-2 border-t border-teal-100">
+                  <div className="flex gap-1.5">
+                    <label className="flex-1 py-1.5 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5 text-[#0d7377]" />
+                      <span>Tải ảnh mẫu</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleSelectSampleFile}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handlePasteSampleFromClipboard}
+                      className="flex-1 py-1.5 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-[#0d7377]" />
+                      <span>Dán mẫu</span>
+                    </button>
+                  </div>
+
+                  {sampleImageDataUrl && (
+                    <div className="relative rounded border border-slate-200 bg-slate-50 p-1.5 flex justify-center">
+                      <img
+                        src={sampleImageDataUrl}
+                        alt="Ảnh mẫu"
+                        className="max-h-28 object-contain rounded"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSampleImageDataUrl(null);
+                          setAiResult(null);
+                        }}
+                        className="absolute top-1 right-1 p-0.5 rounded-full bg-white/90 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 shadow-xs"
+                        title="Xóa ảnh mẫu"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={detectExpression}
+                      onChange={(e) => setDetectExpression(e.target.checked)}
+                      className="accent-[#0d7377]"
+                    />
+                    <span>Nhận diện cả hàm số từ ảnh mẫu</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleRunAiCalibration}
+                    disabled={isCalibrating || !sampleImageDataUrl}
+                    className="w-full py-1.5 px-2.5 rounded bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-50 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    {isCalibrating ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>AI đang phân tích mẫu...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="w-3.5 h-3.5" />
+                        <span>AI Phân tích & Cân chỉnh ngay</span>
+                      </>
+                    )}
+                  </button>
+
+                  {aiResult && (
+                    <div className="p-2 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] leading-relaxed">
+                      <span className="font-semibold">Kết quả cân chỉnh: </span>
+                      {aiResult.explanation}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Tùy chọn hiển thị */}
+            <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Phông chữ</span>
+                  <select
+                    value={fontChoice}
+                    onChange={(e) => setFontChoice(e.target.value as MathFontChoice)}
+                    className="w-full px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
+                  >
+                    <option value="times">Times New Roman</option>
+                    <option value="latex">LaTeX (Computer Modern)</option>
+                  </select>
+                </div>
+                <div>
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">Độ dày nét</span>
+                  <select
+                    value={strokeChoice}
+                    onChange={(e) => setStrokeChoice(e.target.value as MathStrokeChoice)}
+                    className="w-full px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
+                  >
+                    <option value="thin">Nét mảnh</option>
+                    <option value="standard">Chuẩn SGK</option>
+                    <option value="bold">Nét đậm</option>
+                  </select>
+                </div>
+              </div>
+
+              {activeTab === 'graph' && (
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showGrid}
+                      onChange={(e) => setShowGrid(e.target.checked)}
+                      className="accent-[#0d7377]"
+                    />
+                    Lưới tọa độ
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showExtrema}
+                      onChange={(e) => setShowExtrema(e.target.checked)}
+                      className="accent-[#0d7377]"
+                    />
+                    Điểm cực trị
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showIntersections}
+                      onChange={(e) => setShowIntersections(e.target.checked)}
+                      className="accent-[#0d7377]"
+                    />
+                    Giao điểm trục
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showAsymptotes}
+                      onChange={(e) => setShowAsymptotes(e.target.checked)}
+                      className="accent-[#0d7377]"
+                    />
+                    Đường tiệm cận
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* Vùng xem trước Canvas */}
+            <div className="bg-white rounded-lg border border-slate-200 p-2 shadow-xs flex flex-col items-center justify-center min-h-[180px]">
+              {renderError ? (
+                <div className="text-rose-600 text-[11px] text-center px-3 py-6">{renderError}</div>
+              ) : activeTab === 'graph' ? (
+                <canvas
+                  ref={graphCanvasRef}
+                  className="max-w-full h-auto rounded border border-slate-100"
+                />
+              ) : (
+                <canvas
+                  ref={bbtCanvasRef}
+                  className="max-w-full h-auto rounded border border-slate-100"
+                />
+              )}
+            </div>
+          </>
+        )}
+
+        {activeTab === 'more' && (
+          <div className="space-y-2.5">
+            <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs space-y-2.5">
+              <h2 className="font-bold text-slate-800 text-[12px]">
+                Chèn hình ảnh từ Clipboard / Tệp vào Word
+              </h2>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Khi Thầy/Cô vẽ <b>Hình không gian 3D (GeoGebra/Oxyz)</b>, <b>Cây xác suất</b> hoặc{' '}
+                <b>Biểu đồ thống kê</b> ở bản Web đầy đủ, hãy bấm Sao chép rồi dán vào đây để chèn đúng kích thước chuẩn vào Word.
+              </p>
+
+              <div className="flex gap-2">
+                <button
+                  onClick={handlePasteFromClipboard}
+                  className="flex-1 py-2 px-2.5 rounded-md bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Dán từ Clipboard</span>
+                </button>
+                <label className="flex-1 py-2 px-2.5 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Chọn file ảnh</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSelectImageFile}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {customImageUrl && (
+                <div className="pt-2 border-t border-slate-100 flex flex-col items-center">
+                  <img
+                    src={customImageUrl}
+                    alt="Xem trước ảnh"
+                    className="max-h-52 object-contain rounded border border-slate-200 bg-white"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs space-y-2">
+              <h3 className="font-bold text-slate-800 text-[12px]">Mở phân hệ nâng cao</h3>
+              <p className="text-[11px] text-slate-500">
+                Mở giao diện toàn màn hình để thao tác GeoGebra 3D, Oxyz, Vẽ hình phẳng GSP, Mô phỏng:
+              </p>
+              <a
+                href="/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2 px-3 rounded-md bg-slate-800 hover:bg-slate-900 text-white font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <span>Mở Trợ Lý Đồ Họa Đầy Đủ</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Thanh hành động cố định dưới đáy */}
+      <footer className="bg-white border-t border-slate-200 p-2.5 space-y-2 shrink-0 shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-slate-600">Chiều rộng khi chèn:</span>
+          <select
+            value={widthCm}
+            onChange={(e) => setWidthCm(Number(e.target.value))}
+            className="px-2 py-1 rounded border border-slate-300 bg-slate-50 text-[11px] font-semibold text-slate-700"
+          >
+            <option value={0}>Tự động (Gốc)</option>
+            <option value={6}>6 cm (Nhỏ gọn)</option>
+            <option value={8}>8 cm (Chuẩn đề thi)</option>
+            <option value={10}>10 cm (Vừa)</option>
+            <option value={12}>12 cm (Lớn)</option>
+          </select>
+        </div>
+
+        <button
+          onClick={handleInsertToWord}
+          disabled={isBusy}
+          className="w-full py-2.5 px-3 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[12px] flex items-center justify-center gap-2 shadow-xs transition-colors"
+        >
+          <FileCheck2 className="w-4 h-4" />
+          <span>
+            {isBusy
+              ? 'Đang xử lý...'
+              : officeStatus.isWordHost
+              ? 'Chèn vào Word (300 DPI)'
+              : 'Sao chép / Chèn (300 DPI)'}
+          </span>
+        </button>
+
+        <div className="flex gap-2">
+          <button
+            onClick={handleCopyClipboard}
+            disabled={isBusy}
+            className="flex-1 py-1.5 px-2 rounded border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Sao chép</span>
+          </button>
+          <button
+            onClick={handleDownloadPng}
+            disabled={isBusy}
+            className="flex-1 py-1.5 px-2 rounded border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Tải PNG</span>
+          </button>
+        </div>
+      </footer>
+    </div>
+  );
+}

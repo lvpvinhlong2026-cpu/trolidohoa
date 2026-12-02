@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/word-addin",
+      "destination": "/word-addin.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

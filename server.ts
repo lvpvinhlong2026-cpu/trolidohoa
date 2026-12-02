@@ -4,6 +4,8 @@
  */
 
 import express from "express";
+import fs from "fs";
+import https from "https";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
@@ -851,13 +853,20 @@ ${contextSuggestion ? `6. YÊU CẦU ĐẶC BIỆT TỪ GIÁO VIÊN: ${contextSu
     const distPath = isPkg ? __dirname : path.join(process.cwd(), "dist");
     
     app.use(express.static(distPath));
+    app.get("/word-addin", (_req, res) => {
+      res.sendFile(path.join(distPath, "word-addin.html"));
+    });
     app.get("*", (req, res) => {
+      if (req.path.startsWith("/word-addin.html")) {
+        return res.sendFile(path.join(distPath, "word-addin.html"));
+      }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server is running at http://localhost:${PORT}`);
+    console.log(`Word Add-in (HTTP preview): http://localhost:${PORT}/word-addin.html`);
     
     // Tự động mở trình duyệt nếu đang chạy ở chế độ production (đóng gói)
     if (process.env.NODE_ENV === "production") {
@@ -872,6 +881,36 @@ ${contextSuggestion ? `6. YÊU CẦU ĐẶC BIỆT TỪ GIÁO VIÊN: ${contextSu
       require('child_process').exec(cmd);
     }
   });
+
+  // Khởi chạy thêm máy chủ HTTPS cho Microsoft Word Add-in nếu có chứng chỉ SSL cục bộ
+  const HTTPS_PORT = Number(process.env.HTTPS_PORT) || (PORT + 1);
+  const certsDir = path.join(process.cwd(), "word-addin", "certs");
+  const pfxPath = path.join(certsDir, "localhost.pfx");
+  const keyPath = path.join(certsDir, "localhost.key");
+  const crtPath = path.join(certsDir, "localhost.crt");
+
+  try {
+    let httpsOptions: https.ServerOptions | null = null;
+    if (fs.existsSync(pfxPath)) {
+      httpsOptions = {
+        pfx: fs.readFileSync(pfxPath),
+        passphrase: process.env.SSL_PASSPHRASE || "TroLiDoHoa2026",
+      };
+    } else if (fs.existsSync(keyPath) && fs.existsSync(crtPath)) {
+      httpsOptions = {
+        key: fs.readFileSync(keyPath),
+        cert: fs.readFileSync(crtPath),
+      };
+    }
+
+    if (httpsOptions) {
+      https.createServer(httpsOptions, app).listen(HTTPS_PORT, "0.0.0.0", () => {
+        console.log(`Word Add-in HTTPS Server is running at https://localhost:${HTTPS_PORT}/word-addin.html`);
+      });
+    }
+  } catch (sslErr) {
+    console.warn("Không thể khởi chạy HTTPS cho Word Add-in:", sslErr);
+  }
 }
 
 startServer().catch((err) => {
