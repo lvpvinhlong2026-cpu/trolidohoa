@@ -73,6 +73,7 @@ export default function AiAssistantPanel({
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSaveApiKeys = (value: string) => {
     setApiKeysText(value);
@@ -149,33 +150,104 @@ export default function AiAssistantPanel({
       .join('\n');
   };
 
+  const callGeminiDirectFallback = async (fullPrompt: string): Promise<string> => {
+    const keys = apiKeysText
+      .split(/[\n,;]+/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    if (keys.length === 0) {
+      throw new Error(
+        'Chưa có Gemini API Key. Hãy mở mục "Cài đặt API Key Gemini" ở trên và dán key của bạn vào.'
+      );
+    }
+
+    const parts: any[] = [{ text: fullPrompt }];
+    if (refImageDataUrl) {
+      const match = refImageDataUrl.match(/^data:([^;]+);base64,/);
+      const mimeType = match ? match[1] : 'image/jpeg';
+      const data = refImageDataUrl.includes(',') ? refImageDataUrl.split(',')[1] : refImageDataUrl;
+      parts.push({ inlineData: { mimeType, data } });
+    }
+
+    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+    let lastErr = '';
+
+    for (const key of keys) {
+      for (const model of models) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: { temperature: 0.4, maxOutputTokens: 8192 },
+            }),
+          });
+          const json = await r.json();
+          const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (r.ok && text) return text;
+          lastErr = json?.error?.message || `HTTP ${r.status}`;
+        } catch (e: any) {
+          lastErr = e?.message || String(e);
+        }
+      }
+    }
+
+    throw new Error(`Không gọi được Gemini AI: ${lastErr}`);
+  };
+
   const handleGenerate = async () => {
     if (!prompt.trim() && !refImageDataUrl) {
-      onToast('Vui lòng nhập yêu cầu hoặc đính kèm tài liệu tham khảo.', 'error');
+      const msg = 'Vui lòng nhập yêu cầu hoặc đính kèm tài liệu tham khảo.';
+      setErrorMsg(msg);
+      onToast(msg, 'error');
       return;
     }
 
+    setErrorMsg(null);
     setIsGenerating(true);
+    const fullPrompt = buildSystemPrompt();
+
     try {
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: buildSystemPrompt(),
+          prompt: fullPrompt,
           apiKey: apiKeysText.trim() || undefined,
           imageBase64: refImageDataUrl || undefined,
           temperature: 0.4,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Lỗi khi gọi AI.');
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
       }
-      setResultText(data.text || '');
-      onToast('AI đã soạn xong nội dung!', 'success');
+
+      if (res.ok && data?.text) {
+        setResultText(data.text);
+        onToast('AI đã soạn xong nội dung!', 'success');
+        return;
+      }
+
+      // Nếu server trả HTML (chưa có serverless /api/gemini) hoặc lỗi, thử gọi trực tiếp bằng key người dùng
+      if (!data || res.status === 404) {
+        const directText = await callGeminiDirectFallback(fullPrompt);
+        setResultText(directText);
+        onToast('AI đã soạn xong nội dung!', 'success');
+        return;
+      }
+
+      throw new Error(data?.error || `Lỗi máy chủ (${res.status}).`);
     } catch (err: any) {
-      onToast(err?.message || 'Không thể kết nối tới AI.', 'error');
+      const msg = err?.message || 'Không thể kết nối tới AI.';
+      setErrorMsg(msg);
+      onToast(msg, 'error');
     } finally {
       setIsGenerating(false);
     }
@@ -389,13 +461,22 @@ export default function AiAssistantPanel({
           </button>
           <button
             type="button"
-            onClick={() => setResultText('')}
+            onClick={() => {
+              setResultText('');
+              setErrorMsg(null);
+            }}
             className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 font-semibold text-[11px] flex items-center gap-1"
             title="Xóa kết quả"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {errorMsg && (
+          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px] leading-snug">
+            <b>Lỗi:</b> {errorMsg}
+          </div>
+        )}
       </div>
 
       {/* Kết quả */}
