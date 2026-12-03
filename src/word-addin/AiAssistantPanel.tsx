@@ -55,10 +55,10 @@ const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
 };
 
 const DEFAULT_PROMPTS: Record<QuestionTemplate, string> = {
-  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
-  tf7991: 'Soạn 2 câu hỏi Đúng / Sai (mỗi câu 4 ý a, b, c, d) về khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
-  short: 'Soạn 3 câu hỏi Trả lời ngắn về cực trị / giá trị lớn nhất hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
-  essay: 'Soạn 2 bài Tự luận khảo sát và vẽ đồ thị hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
+  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (Toán 12 - Kết nối tri thức)',
+  tf7991: 'Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (Toán 12 - Kết nối tri thức)',
+  short: 'Soạn 3 câu hỏi Trả lời ngắn (Toán 12 - Kết nối tri thức)',
+  essay: 'Soạn 2 bài Tự luận (Toán 12 - Kết nối tri thức)',
 };
 
 const LEVEL_LABELS: Record<SimilarLevel, string> = {
@@ -322,7 +322,7 @@ export default function AiAssistantPanel({
       'Quy tắc trình bày:',
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
-      '- Đảm bảo đáp số chính xác 100%.',
+      '- Đảm bảo đáp số chính xác 100%, tuân thủ đúng loại hàm số/chủ đề mà giáo viên yêu cầu (vd: bậc hai chia bậc nhất thì phải dùng phân thức $(ax^2+bx+c)/(dx+e)$).',
       formatInstruction,
       solutionInstruction,
       drawInstruction,

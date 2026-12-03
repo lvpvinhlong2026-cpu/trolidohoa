@@ -266,7 +266,17 @@ export async function insertAiContentIntoWord(
     renderVisualBlob,
   } = options;
 
-  const lines = rawContent.replace(/\r\n/g, '\n').split('\n');
+  // Tách các phương án bị dính trên cùng 1 dòng (vd: "đúng hay sai?a) ..." hoặc "... (Đúng)b) ...")
+  const preprocessed = rawContent
+    .replace(/\r\n/g, '\n')
+    .replace(/([^\n])\s*(\*?[A-D]\.\s+)/g, '$1\n$2')
+    .replace(/([^\n])\s*(\*?[a-d]\)\s+)/g, '$1\n$2');
+
+  const lines = preprocessed
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l, idx, arr) => l.trim() !== '' || (idx > 0 && arr[idx - 1].trim() !== ''));
+
   let imagesInserted = 0;
 
   if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
@@ -277,6 +287,7 @@ export async function insertAiContentIntoWord(
 
       for (let i = 0; i < lines.length; i++) {
         let line = lines[i];
+        if (!line.trim()) continue;
 
         // Kiểm tra thẻ tự động vẽ đồ thị / bảng biến thiên: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2] hoặc [VẼ_BBT: ...]
         const visualMatch = line.match(/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i);
@@ -289,6 +300,9 @@ export async function insertAiContentIntoWord(
               if (blob) {
                 const base64 = await blobToBase64(blob);
                 const imgPara = cursor.insertParagraph('', window.Word.InsertLocation.after);
+                imgPara.alignment = window.Word.Alignment?.centered ?? 'Centered';
+                imgPara.spaceBefore = 4;
+                imgPara.spaceAfter = 6;
                 const imgRange = imgPara.getRange(window.Word.RangeLocation.start);
                 const pic = imgRange.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.start);
                 if (widthCm > 0) {
@@ -324,34 +338,57 @@ export async function insertAiContentIntoWord(
           line = line.replace(/<\/?u>/gi, '');
         }
 
-        // Nếu chọn chế độ Equation Word (OMML) và dòng có công thức $...$, chèn trực tiếp OOXML
+        const isQuestionHeader = /^(?:Câu|Bài)\s+\d+[\.:]?/i.test(line);
+        const isOptionLine = /^[A-Da-d][\.\)]\s+/.test(line);
+
+        // Nếu chọn Equation Word (OMML), dùng OOXML để chèn từng đoạn chuẩn đẹp
         if (formulaMode === 'omml') {
-          const ooxml = buildWordParagraphOoxml(line, {
-            underline: isCorrectLine && underlineCorrect,
-          });
-          if (ooxml) {
-            try {
-              const ooxmlRange = cursor.insertOoxml(ooxml, window.Word.InsertLocation.after);
-              cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
-              hasInsertedAny = true;
-              continue;
-            } catch {
-              // Fallback sang insertText nếu Word từ chối OOXML
-            }
+          try {
+            const ooxml = buildWordParagraphOoxml(line, {
+              underlineLabel: isCorrectLine && underlineCorrect,
+              boldPrefix: isQuestionHeader || isOptionLine,
+              indentLeftTwips: isOptionLine ? 320 : 0,
+              spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : 0,
+              spaceAfterTwips: isOptionLine ? 40 : 60,
+            });
+            const para = hasInsertedAny
+              ? cursor.insertParagraph('', window.Word.InsertLocation.after)
+              : cursor.getParagraphs().getFirstOrNullObject();
+            const targetRange = hasInsertedAny
+              ? para.getRange(window.Word.RangeLocation.whole)
+              : cursor;
+            const ooxmlRange = targetRange.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+            cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
+            hasInsertedAny = true;
+            continue;
+          } catch {
+            // Fallback sang insertText nếu Word từ chối OOXML
           }
         }
 
         const finalLine = transformText ? transformText(line) : line;
-        const prefix = hasInsertedAny ? '\n' : '';
-        const insertedRange = cursor.insertText(
-          prefix + finalLine,
-          window.Word.InsertLocation.after
-        );
+        const para = hasInsertedAny
+          ? cursor.insertParagraph(finalLine, window.Word.InsertLocation.after)
+          : (() => {
+              const r = cursor.insertText(finalLine, window.Word.InsertLocation.replace);
+              return r.paragraphs.getFirst();
+            })();
 
-        if (isCorrectLine && underlineCorrect) {
-          insertedRange.font.underline = window.Word.UnderlineType?.single ?? 'Single';
+        para.spaceBefore = isQuestionHeader && hasInsertedAny ? 6 : 0;
+        para.spaceAfter = isOptionLine ? 2 : 4;
+        if (isOptionLine) {
+          para.leftIndent = 16;
         }
-        cursor = insertedRange.getRange(window.Word.RangeLocation.end);
+        if (isCorrectLine && underlineCorrect) {
+          const optMatch = finalLine.match(/^[A-Da-d][\.\)]/);
+          if (optMatch) {
+            const labelRanges = para.search(optMatch[0], { matchCase: true });
+            labelRanges.load('items');
+            // Đánh dấu gạch chân trên đoạn nếu không tìm riêng nhãn
+            para.font.underline = window.Word.UnderlineType?.single ?? 'Single';
+          }
+        }
+        cursor = para.getRange(window.Word.RangeLocation.end);
         hasInsertedAny = true;
       }
 
