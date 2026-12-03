@@ -170,7 +170,7 @@ export default function AiAssistantPanel({
       parts.push({ inlineData: { mimeType, data } });
     }
 
-    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+    const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'];
     let lastErr = '';
 
     for (const key of keys) {

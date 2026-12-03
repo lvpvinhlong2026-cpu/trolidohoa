@@ -1,10 +1,39 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
 ];
+
+async function discoverModels(apiKey: string): Promise<string[]> {
+  try {
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!r.ok) return [];
+    const json = await r.json();
+    const list = Array.isArray(json?.models) ? json.models : [];
+    return list
+      .filter(
+        (m: any) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          typeof m.name === 'string' &&
+          /gemini/i.test(m.name)
+      )
+      .map((m: any) => String(m.name).replace(/^models\//, ''))
+      .sort((a: string, b: string) => {
+        const aFlash = /flash/i.test(a) ? 0 : 1;
+        const bFlash = /flash/i.test(b) ? 0 : 1;
+        if (aFlash !== bFlash) return aFlash - bFlash;
+        return b.localeCompare(a, undefined, { numeric: true });
+      });
+  } catch {
+    return [];
+  }
+}
 
 function parseApiKeys(raw?: string): string[] {
   const keys: string[] = [];
@@ -64,23 +93,39 @@ export default async function handler(req: any, res: any) {
 
     for (const currentKey of keysToTry) {
       const client = new GoogleGenAI({ apiKey: currentKey });
-      for (const modelName of modelsPool) {
-        try {
-          const response = await client.models.generateContent({
-            model: modelName,
-            contents,
-            config: {
-              temperature: typeof temperature === 'number' ? temperature : 0.4,
-              maxOutputTokens: 8192,
-            },
-          });
-          if (response?.text) {
-            return res.status(200).json({ text: response.text });
+      const tryModels = async (pool: string[]) => {
+        for (const modelName of pool) {
+          try {
+            const response = await client.models.generateContent({
+              model: modelName,
+              contents,
+              config: {
+                temperature: typeof temperature === 'number' ? temperature : 0.4,
+                maxOutputTokens: 8192,
+              },
+            });
+            if (response?.text) {
+              return response.text;
+            }
+          } catch (err: any) {
+            const msg = err?.message || String(err);
+            errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
+            if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
           }
-        } catch (err: any) {
-          const msg = err?.message || String(err);
-          errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-          if (/API_KEY_INVALID|key not valid/i.test(msg)) break;
+        }
+        return null;
+      };
+
+      const firstText = await tryModels(modelsPool);
+      if (firstText === 'INVALID_KEY') continue;
+      if (firstText) return res.status(200).json({ text: firstText });
+
+      const discovered = await discoverModels(currentKey);
+      const fallbackPool = discovered.filter((m) => !modelsPool.includes(m)).slice(0, 5);
+      if (fallbackPool.length > 0) {
+        const fallbackText = await tryModels(fallbackPool);
+        if (fallbackText && fallbackText !== 'INVALID_KEY') {
+          return res.status(200).json({ text: fallbackText });
         }
       }
     }
