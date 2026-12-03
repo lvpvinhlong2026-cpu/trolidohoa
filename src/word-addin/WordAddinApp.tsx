@@ -51,7 +51,7 @@ import {
   OfficeStatus
 } from './officeBridge';
 
-type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai' | 'more';
+type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai';
 type GraphSubMode = 'oxy' | 'inequality' | 'number_line';
 type BbtSubMode = 'auto' | 'custom';
 type TreeSubMode = 'prob_tree' | 'analysis_tree';
@@ -249,12 +249,14 @@ export default function WordAddinApp() {
       renderBBTToCanvas(bbtData, bbtCanvasRef.current, 2.4, {
         fontFamily,
         strokeChoice,
-        isBold: true,
+        isBold: isBoldLabels,
+        isItalic: isItalicLabels,
+        fontSizeScale: fontSize / 12,
       });
     } catch (err: any) {
       setRenderError(err?.message || 'Không thể lập bảng biến thiên cho biểu thức này.');
     }
-  }, [activeTab, bbtSubMode, expression, fontChoice, strokeChoice]);
+  }, [activeTab, bbtSubMode, expression, fontChoice, fontSize, strokeChoice, isBoldLabels, isItalicLabels]);
 
   // Lấy hàm số đang bôi đen trong Word
   const handleReadFromWord = async () => {
@@ -317,18 +319,10 @@ export default function WordAddinApp() {
 
   // Lấy Blob ảnh 300 DPI của tab hiện tại
   const getCurrentExportBlob = async (): Promise<Blob> => {
-    if (activeTab === 'more') {
-      if (!customImageBlob) {
-        throw new Error('Chưa có ảnh nào được chọn hoặc dán.');
-      }
-      return customImageBlob;
-    }
 
     let targetCanvas: HTMLCanvasElement | null = null;
     if (activeTab === 'graph' && graphSubMode === 'oxy') {
       targetCanvas = graphCanvasRef.current;
-    } else if (activeTab === 'bbt' && bbtSubMode === 'auto') {
-      targetCanvas = bbtCanvasRef.current;
     } else if (embeddedContainerRef.current) {
       targetCanvas = embeddedContainerRef.current.querySelector('canvas');
       if (!targetCanvas) {
@@ -608,17 +602,6 @@ export default function WordAddinApp() {
           <Sparkles className="w-3.5 h-3.5" />
           <span>Trợ lý AI</span>
         </button>
-        <button
-          onClick={() => setActiveTab('more')}
-          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
-            activeTab === 'more'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
-              : 'border-transparent text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <ImagePlus className="w-3.5 h-3.5" />
-          <span>Ảnh</span>
-        </button>
       </nav>
 
       {/* Thông báo Toast */}
@@ -667,24 +650,19 @@ export default function WordAddinApp() {
         )}
 
         {activeTab === 'bbt' && (
-          <div className="bg-white rounded-lg border border-slate-200 p-1 grid grid-cols-2 gap-1 shadow-xs">
-            {[
-              { id: 'auto' as const, label: 'BBT Tự động (f(x))' },
-              { id: 'custom' as const, label: 'BBT Tùy biến & Xét dấu' },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setBbtSubMode(item.id)}
-                className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
-                  bbtSubMode === item.id
-                    ? 'bg-[#0d7377] text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs">
+            <MathFontSelector
+              font={fontChoice}
+              onFontChange={setFontChoice}
+              fontSize={fontSize}
+              onFontSizeChange={setFontSize}
+              isBold={isBoldLabels}
+              onBoldChange={setIsBoldLabels}
+              isItalic={isItalicLabels}
+              onItalicChange={setIsItalicLabels}
+              stroke={strokeChoice}
+              onStrokeChange={setStrokeChoice}
+            />
           </div>
         )}
 
@@ -710,7 +688,7 @@ export default function WordAddinApp() {
           </div>
         )}
 
-        {((activeTab === 'graph' && graphSubMode === 'oxy') || (activeTab === 'bbt' && bbtSubMode === 'auto')) && (
+        {activeTab === 'graph' && graphSubMode === 'oxy' && (
           <>
             {/* Ô nhập hàm số + nút Đọc từ Word */}
             <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
@@ -941,7 +919,7 @@ export default function WordAddinApp() {
         )}
 
         {((activeTab === 'graph' && graphSubMode !== 'oxy') ||
-          (activeTab === 'bbt' && bbtSubMode === 'custom') ||
+          activeTab === 'bbt' ||
           activeTab === 'tree') && (
           <div ref={embeddedContainerRef} className="bg-white rounded-lg border border-slate-200 p-2 shadow-xs overflow-x-auto">
             <Suspense
@@ -958,8 +936,16 @@ export default function WordAddinApp() {
               {activeTab === 'graph' && graphSubMode === 'number_line' && (
                 <NumberLineTool graphFont={fontChoice} isBold={isBoldLabels} />
               )}
-              {activeTab === 'bbt' && bbtSubMode === 'custom' && (
-                <TableVariationTool />
+              {activeTab === 'bbt' && (
+                <TableVariationTool
+                  externalStyle={{
+                    fontChoice,
+                    fontSize,
+                    strokeChoice,
+                    isBold: isBoldLabels,
+                    isItalic: isItalicLabels,
+                  }}
+                />
               )}
               {activeTab === 'tree' && treeSubMode === 'prob_tree' && (
                 <ProbabilityTreeEditor />
@@ -979,70 +965,10 @@ export default function WordAddinApp() {
             onToast={showToast}
           />
         )}
-
-        {activeTab === 'more' && (
-          <div className="space-y-2.5">
-            <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs space-y-2.5">
-              <h2 className="font-bold text-slate-800 text-[12px]">
-                Chèn hình ảnh từ Clipboard / Tệp vào Word
-              </h2>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                Khi Thầy/Cô vẽ <b>Hình không gian 3D (GeoGebra/Oxyz)</b>, <b>Cây xác suất</b> hoặc{' '}
-                <b>Biểu đồ thống kê</b> ở bản Web đầy đủ, hãy bấm Sao chép rồi dán vào đây để chèn đúng kích thước chuẩn vào Word.
-              </p>
-
-              <div className="flex gap-2">
-                <button
-                  onClick={handlePasteFromClipboard}
-                  className="flex-1 py-2 px-2.5 rounded-md bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 font-semibold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <ClipboardPaste className="w-3.5 h-3.5" />
-                  <span>Dán từ Clipboard</span>
-                </button>
-                <label className="flex-1 py-2 px-2.5 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  <span>Chọn file ảnh</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleSelectImageFile}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {customImageUrl && (
-                <div className="pt-2 border-t border-slate-100 flex flex-col items-center">
-                  <img
-                    src={customImageUrl}
-                    alt="Xem trước ảnh"
-                    className="max-h-52 object-contain rounded border border-slate-200 bg-white"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs space-y-2">
-              <h3 className="font-bold text-slate-800 text-[12px]">Mở phân hệ nâng cao</h3>
-              <p className="text-[11px] text-slate-500">
-                Mở giao diện toàn màn hình để thao tác GeoGebra 3D, Oxyz, Vẽ hình phẳng GSP, Mô phỏng:
-              </p>
-              <a
-                href="/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2 px-3 rounded-md bg-slate-800 hover:bg-slate-900 text-white font-semibold flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <span>Mở Trợ Lý Đồ Họa Đầy Đủ</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-        )}
       </main>
 
-      {/* Thanh hành động cố định dưới đáy (dùng cho tab Đồ thị, BBT, Sơ đồ, Chèn ảnh) */}
-      {(activeTab === 'graph' || activeTab === 'bbt' || activeTab === 'tree' || activeTab === 'more') && (
+      {/* Thanh hành động cố định dưới đáy (dùng cho tab Đồ thị, BBT, Sơ đồ) */}
+      {(activeTab === 'graph' || activeTab === 'bbt' || activeTab === 'tree') && (
       <footer className="bg-white border-t border-slate-200 p-2.5 space-y-2 shrink-0 shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-slate-600">Chiều rộng khi chèn:</span>

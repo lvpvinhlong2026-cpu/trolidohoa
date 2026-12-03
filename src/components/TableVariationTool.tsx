@@ -101,7 +101,8 @@ function drawBBTToCanvas(
   fontSizeMode: any = 'large',
   tableWidthMode: 'auto' | 'compact' | 'wide' = 'auto',
   strokeChoice: MathStrokeChoice = 'standard',
-  isBold: boolean = true
+  isBold: boolean = true,
+  isItalic: boolean = true
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -189,7 +190,7 @@ function drawBBTToCanvas(
   const labelX = tableX + colLabelW / 2;
 
   const headerFontSz = Math.round(18 * fontMultiplier);
-  ctx.font = `italic ${isBold ? 'bold ' : 'normal '}${headerFontSz}px ${fontFamily}`;
+  ctx.font = `${isItalic ? 'italic ' : ''}${isBold ? 'bold ' : 'normal '}${headerFontSz}px ${fontFamily}`;
   ctx.fillText('x', labelX, yRow1 + hRowX / 2);
 
   ctx.fillText(bbtMode === 'variation' ? "y'" : "f'(x)", labelX, yRow2 + hRowDeriv / 2);
@@ -417,15 +418,43 @@ function drawBBTToCanvas(
   ctx.restore();
 }
 
-export default function TableVariationTool() {
+export interface TableVariationExternalStyle {
+  fontChoice?: MathFontChoice;
+  fontSize?: number;
+  strokeChoice?: MathStrokeChoice;
+  isBold?: boolean;
+  isItalic?: boolean;
+}
+
+export default function TableVariationTool({
+  externalStyle,
+}: {
+  externalStyle?: TableVariationExternalStyle;
+} = {}) {
   const [masterMode, setMasterMode] = useState<MasterBBTMode>('auto');
   const [bbtMode, setBbtMode] = useState<BBTType>('variation');
-  const [fontChoice, setFontChoice] = useState<MathFontChoice>('times');
+  const [fontChoice, setFontChoice] = useState<MathFontChoice>(externalStyle?.fontChoice ?? 'times');
   const [colorStyle, setColorStyle] = useState<'monochrome' | 'colored'>('monochrome');
-  const [fontSizeMode, setFontSizeMode] = useState<any>('large');
+  const [fontSizeMode, setFontSizeMode] = useState<any>(externalStyle?.fontSize ?? 'large');
   const [tableWidthMode, setTableWidthMode] = useState<'auto' | 'compact' | 'wide'>('auto');
-  const [strokeChoice, setStrokeChoice] = useState<MathStrokeChoice>('standard');
-  const [isBoldLabels, setIsBoldLabels] = useState<boolean>(true);
+  const [strokeChoice, setStrokeChoice] = useState<MathStrokeChoice>(externalStyle?.strokeChoice ?? 'standard');
+  const [isBoldLabels, setIsBoldLabels] = useState<boolean>(externalStyle?.isBold ?? true);
+  const [isItalicLabels, setIsItalicLabels] = useState<boolean>(externalStyle?.isItalic ?? true);
+
+  useEffect(() => {
+    if (!externalStyle) return;
+    if (externalStyle.fontChoice !== undefined) setFontChoice(externalStyle.fontChoice);
+    if (externalStyle.fontSize !== undefined) setFontSizeMode(externalStyle.fontSize);
+    if (externalStyle.strokeChoice !== undefined) setStrokeChoice(externalStyle.strokeChoice);
+    if (externalStyle.isBold !== undefined) setIsBoldLabels(externalStyle.isBold);
+    if (externalStyle.isItalic !== undefined) setIsItalicLabels(externalStyle.isItalic);
+  }, [
+    externalStyle?.fontChoice,
+    externalStyle?.fontSize,
+    externalStyle?.strokeChoice,
+    externalStyle?.isBold,
+    externalStyle?.isItalic,
+  ]);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>('cubic_image1');
 
@@ -506,13 +535,14 @@ export default function TableVariationTool() {
           fontSizeScale: autoScale,
           fontFamily: MATH_FONT_FAMILIES[fontChoice],
           strokeChoice,
-          isBold: isBoldLabels
+          isBold: isBoldLabels,
+          isItalic: isItalicLabels,
         });
       }
     } catch (err) {
       console.error('Lỗi phân tích hàm số tự động:', err);
     }
-  }, [autoInputMode, autoFnType, autoCoeffs, autoFnInput, autoUseInterval, autoInterval, fontChoice, strokeChoice, isBoldLabels, fontSizeMode, masterMode]);
+  }, [autoInputMode, autoFnType, autoCoeffs, autoFnInput, autoUseInterval, autoInterval, fontChoice, strokeChoice, isBoldLabels, isItalicLabels, fontSizeMode, masterMode]);
 
   // CHUYỂN DỮ LIỆU TỰ ĐỘNG SANG CHẾ ĐỘ TÙY BIẾN THỦ CÔNG
   const handleTransferToManual = () => {
@@ -693,7 +723,7 @@ export default function TableVariationTool() {
   const handleCopyImage = async () => {
     try {
       const canvas = document.createElement('canvas');
-      drawBBTToCanvas(canvas, points, bbtMode, fontChoice, colorStyle, 3.0, fontSizeMode, tableWidthMode, strokeChoice, isBoldLabels);
+      drawBBTToCanvas(canvas, points, bbtMode, fontChoice, colorStyle, 3.0, fontSizeMode, tableWidthMode, strokeChoice, isBoldLabels, isItalicLabels);
       const croppedCanvas = cropCanvasToContent(canvas, 4);
 
       const blob = await new Promise<Blob | null>(resolve => croppedCanvas.toBlob(resolve, 'image/png'));
@@ -728,7 +758,7 @@ export default function TableVariationTool() {
   const handleDownloadPng = async () => {
     try {
       const canvas = document.createElement('canvas');
-      drawBBTToCanvas(canvas, points, bbtMode, fontChoice, colorStyle, 3.0, fontSizeMode, tableWidthMode, strokeChoice, isBoldLabels);
+      drawBBTToCanvas(canvas, points, bbtMode, fontChoice, colorStyle, 3.0, fontSizeMode, tableWidthMode, strokeChoice, isBoldLabels, isItalicLabels);
       const croppedCanvas = cropCanvasToContent(canvas, 4);
       const blob = await new Promise<Blob | null>(resolve => croppedCanvas.toBlob(resolve, 'image/png'));
       if (blob) {
@@ -806,13 +836,20 @@ export default function TableVariationTool() {
         } else {
           setIsBoldLabels(prev => !prev);
         }
+      } else if (type === 'set_italic') {
+        const italicVal = (e as CustomEvent).detail?.italic;
+        if (italicVal !== undefined) {
+          setIsItalicLabels(italicVal);
+        } else {
+          setIsItalicLabels(prev => !prev);
+        }
       } else if (type === 'select_bbt_preset' && presetKey) {
         loadPreset(presetKey);
       }
     };
     window.addEventListener('lvp_ribbon_action', handleRibbonAction);
     return () => window.removeEventListener('lvp_ribbon_action', handleRibbonAction);
-  }, [masterMode, autoInputMode, autoFnType, autoCoeffs, autoFnInput, fontChoice, strokeChoice, isBoldLabels, fontSizeMode]);
+  }, [masterMode, autoInputMode, autoFnType, autoCoeffs, autoFnInput, fontChoice, strokeChoice, isBoldLabels, isItalicLabels, fontSizeMode]);
 
   // Báo trạng thái lên Ribbon
   useEffect(() => {
@@ -860,6 +897,63 @@ export default function TableVariationTool() {
         </div>
       )}
 
+      {/* Thanh chuyển Chế độ BBT & Dạng hàm khi dùng trong Word Add-in */}
+      {externalStyle && (
+        <div className="space-y-1.5 mb-2">
+          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+            {[
+              { id: 'auto' as const, label: 'BBT Tự động' },
+              { id: 'variation' as const, label: 'BBT Tùy biến' },
+              { id: 'sign_chart' as const, label: 'Xét dấu' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setMasterMode(m.id);
+                  if (m.id === 'variation') setBbtMode('variation');
+                  if (m.id === 'sign_chart') setBbtMode('sign_chart');
+                }}
+                className={`py-1 px-1.5 rounded text-[10.5px] font-bold transition-colors cursor-pointer ${
+                  masterMode === m.id
+                    ? 'bg-[#0F6CBD] text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {masterMode === 'auto' && autoInputMode === 'coeffs' && (
+            <div className="grid grid-cols-4 gap-1">
+              {[
+                { id: 'rational_2_1' as const, label: 'Bậc 2/1', coeffs: { a: 1, b: -1, c: 1, d: 1, e: -1 } },
+                { id: 'rational_1_1' as const, label: 'Bậc 1/1', coeffs: { a: 2, b: 1, c: 1, d: -1, e: 0 } },
+                { id: 'cubic' as const, label: 'Bậc 3', coeffs: { a: 1, b: 0, c: -3, d: 0, e: 0 } },
+                { id: 'quartic' as const, label: 'Bậc 4', coeffs: { a: 1, b: -2, c: -3, d: 0, e: 0 } },
+              ].map((fn) => (
+                <button
+                  key={fn.id}
+                  type="button"
+                  onClick={() => {
+                    setAutoFnType(fn.id);
+                    setAutoCoeffs(fn.coeffs);
+                  }}
+                  className={`py-1 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                    autoFnType === fn.id
+                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {fn.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* =========================================================================
           CHẾ ĐỘ 1: TỰ ĐỘNG PHÂN TÍCH TỪ HÀM SỐ (AI / ENGINE TOÁN HỌC)
           ========================================================================= */}
@@ -895,7 +989,9 @@ export default function TableVariationTool() {
                   <span className="truncate">
                     Dạng: {autoFnType === 'rational_2_1' ? 'Bậc 2 / 1: (ax²+bx+c)/(dx+e)' : autoFnType === 'rational_1_1' ? 'Phân thức: (ax+b)/(cx+d)' : autoFnType === 'cubic' ? 'Bậc 3: ax³+bx²+cx+d' : 'Bậc 4: ax⁴+bx²+c'}
                   </span>
-                  <span className="text-[10px] text-teal-600 dark:text-teal-400 font-normal shrink-0 ml-2">Đổi trên Ribbon</span>
+                  {!externalStyle && (
+                    <span className="text-[10px] text-teal-600 dark:text-teal-400 font-normal shrink-0 ml-2">Đổi trên Ribbon</span>
+                  )}
                 </div>
 
                 {/* Mẫu bài thi chuẩn SGK (1-Click) */}

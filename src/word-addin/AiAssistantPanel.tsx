@@ -22,7 +22,7 @@ import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge
 const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
 const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
 
-type TaskGroup = 'similar' | 'exam' | 'solve' | 'lesson';
+type TaskGroup = 'similar' | 'exam' | 'solve';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
 type SimilarLevel = 'same_form' | 'equivalent' | 'harder';
 
@@ -42,10 +42,9 @@ interface AiAssistantPanelProps {
 }
 
 const TASK_LABELS: Record<TaskGroup, string> = {
+  exam: 'Soạn đề & câu hỏi',
   similar: 'Tạo câu hỏi tương tự (Ảnh / Copy)',
-  exam: 'Soạn đề & câu hỏi mới',
   solve: 'Giải chi tiết & Biện luận',
-  lesson: 'Soạn giáo án (5512)',
 };
 
 const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
@@ -53,6 +52,13 @@ const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
   tf7991: 'Đúng / Sai (7991)',
   short: 'Trả lời ngắn',
   essay: 'Tự luận',
+};
+
+const DEFAULT_PROMPTS: Record<QuestionTemplate, string> = {
+  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
+  tf7991: 'Soạn 2 câu hỏi Đúng / Sai (mỗi câu 4 ý a, b, c, d) về khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
+  short: 'Soạn 3 câu hỏi Trả lời ngắn về cực trị / giá trị lớn nhất hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
+  essay: 'Soạn 2 bài Tự luận khảo sát và vẽ đồ thị hàm số bậc 3 (Toán 12 - Kết nối tri thức)',
 };
 
 const LEVEL_LABELS: Record<SimilarLevel, string> = {
@@ -67,15 +73,13 @@ export default function AiAssistantPanel({
   renderVisualBlob,
   onToast,
 }: AiAssistantPanelProps) {
-  const [taskGroup, setTaskGroup] = useState<TaskGroup>('similar');
+  const [taskGroup, setTaskGroup] = useState<TaskGroup>('exam');
   const [template, setTemplate] = useState<QuestionTemplate>('mc4');
   const [similarCount, setSimilarCount] = useState<number>(3);
   const [similarLevel, setSimilarLevel] = useState<SimilarLevel>('same_form');
   const [includeSolution, setIncludeSolution] = useState<boolean>(false);
 
-  const [prompt, setPrompt] = useState<string>(
-    'Dán câu hỏi gốc vào đây hoặc Ctrl+V / Chọn ảnh đề mẫu để AI tạo câu hỏi tương tự.'
-  );
+  const [prompt, setPrompt] = useState<string>(DEFAULT_PROMPTS.mc4);
   const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
     isWordHost ? 'omml' : 'latex'
   );
@@ -145,7 +149,20 @@ export default function AiAssistantPanel({
       const figs: RenderedFigure[] = [];
       for (let i = 0; i < tags.length; i++) {
         const t = tags[i];
-        const asset = await renderAiVisualAsset(t.kind, t.expr);
+        let asset: { blob: Blob; dataUrl: string } | null = null;
+        if (renderVisualBlob) {
+          const blob = await renderVisualBlob(t.kind, t.expr);
+          if (blob) {
+            const dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+              reader.readAsDataURL(blob);
+            });
+            if (dataUrl) asset = { blob, dataUrl };
+          }
+        } else {
+          asset = await renderAiVisualAsset(t.kind, t.expr);
+        }
         if (asset && !cancelled) {
           figs.push({
             id: `${t.kind}-${i}-${t.expr}`,
@@ -264,22 +281,40 @@ export default function AiAssistantPanel({
       ? `\n- Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới đề câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (ví dụ: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]).`
       : '';
 
-    const answerMarkerInstruction = underlineCorrect
-      ? `\n- Đánh dấu đáp án đúng bằng dấu * trước chữ cái (vd: *A. ...), mỗi phương án 1 dòng.`
-      : `\n- Ghi đáp án đúng ở cuối mỗi câu.`;
+    let formatInstruction = '';
+    if (taskGroup !== 'solve') {
+      if (template === 'mc4') {
+        formatInstruction = underlineCorrect
+          ? '\n- BẮT BUỘC xuất dạng Trắc nghiệm 4 lựa chọn A., B., C., D. (mỗi phương án 1 dòng). Đánh dấu đáp án đúng bằng dấu * ngay trước chữ cái (vd: *A. ...).'
+          : '\n- BẮT BUỘC xuất dạng Trắc nghiệm 4 lựa chọn A., B., C., D. (mỗi phương án 1 dòng) và ghi đáp án đúng ở cuối mỗi câu.';
+      } else if (template === 'tf7991') {
+        formatInstruction = underlineCorrect
+          ? '\n- BẮT BUỘC xuất theo chuẩn Trắc nghiệm ĐÚNG / SAI (CV 7991): KHÔNG dùng A/B/C/D. Mỗi câu gồm phần dẫn chung và đúng 4 mệnh đề a), b), c), d) (mỗi ý 1 dòng). Đánh dấu các ý Đúng bằng dấu * ở đầu dòng (vd: *a) ... (Đúng)) và các ý Sai ghi rõ (Sai) ở cuối dòng.'
+          : '\n- BẮT BUỘC xuất theo chuẩn Trắc nghiệm ĐÚNG / SAI (CV 7991): KHÔNG dùng A/B/C/D. Mỗi câu gồm phần dẫn chung và đúng 4 mệnh đề a), b), c), d) (mỗi ý 1 dòng), ghi rõ (Đúng) hoặc (Sai) ở cuối mỗi ý.';
+      } else if (template === 'short') {
+        formatInstruction =
+          '\n- BẮT BUỘC xuất dạng TRẢ LỜI NGẮN (CV 7991): KHÔNG tạo các phương án A/B/C/D hay a/b/c/d. Chỉ nêu đề bài và ghi rõ dòng "Đáp số: <giá trị số>" ở cuối mỗi câu.';
+      } else if (template === 'essay') {
+        formatInstruction =
+          '\n- BẮT BUỘC xuất dạng TỰ LUẬN: KHÔNG tạo các phương án trắc nghiệm A/B/C/D. Trình bày đề bài tự luận rõ ràng kèm phần "Hướng dẫn giải:" ngắn gọn, chuẩn mực.';
+      }
+    }
 
-    const solutionInstruction = includeSolution
-      ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
-      : '';
+    const solutionInstruction =
+      includeSolution && template !== 'essay'
+        ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
+        : '';
 
     const taskInstruction =
       taskGroup === 'similar'
         ? [
             `Nhiệm vụ: Đọc hiểu kỹ câu hỏi gốc (từ ảnh hoặc văn bản, kể cả mọi công thức toán học, ký hiệu, hình vẽ nếu có) và tạo ra ${similarCount} câu hỏi TƯƠNG TỰ.`,
             `Mức độ biến đổi: ${LEVEL_LABELS[similarLevel]}.`,
-            `Định dạng đầu ra: ${TEMPLATE_LABELS[template]}.`,
+            `Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`,
           ].join(' ')
-        : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng: ${TEMPLATE_LABELS[template]}.`;
+        : taskGroup === 'solve'
+        ? `Nhiệm vụ: Giải chi tiết, biện luận rõ ràng từng bước cho bài toán bên dưới.`
+        : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`;
 
     return [
       'Bạn là Trợ lý AI chuyên môn Toán học THPT/THCS tại Việt Nam, hiểu sâu mọi công thức toán học từ ảnh chụp hoặc văn bản sao chép.',
@@ -287,8 +322,8 @@ export default function AiAssistantPanel({
       'Quy tắc trình bày:',
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
-      '- Đảm bảo đáp số và các phương án nhiễu tính toán chính xác 100%.',
-      answerMarkerInstruction,
+      '- Đảm bảo đáp số chính xác 100%.',
+      formatInstruction,
       solutionInstruction,
       drawInstruction,
       refText ? `\nNội dung tệp tham khảo:\n${refText}` : '',
@@ -564,8 +599,16 @@ export default function AiAssistantPanel({
 
           <select
             value={template}
-            onChange={(e) => setTemplate(e.target.value as QuestionTemplate)}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+            disabled={taskGroup === 'solve'}
+            onChange={(e) => {
+              const next = e.target.value as QuestionTemplate;
+              setTemplate(next);
+              const isDefault = Object.values(DEFAULT_PROMPTS).includes(prompt.trim());
+              if (isDefault || !prompt.trim()) {
+                setPrompt(DEFAULT_PROMPTS[next]);
+              }
+            }}
+            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium disabled:opacity-50"
           >
             {Object.entries(TEMPLATE_LABELS).map(([k, label]) => (
               <option key={k} value={k}>

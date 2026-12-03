@@ -306,14 +306,14 @@ export async function insertAiContentIntoWord(
           continue;
         }
 
-        // Kiểm tra đánh dấu đáp án đúng (*A., A*., [ĐÚNG], <u>...</u>)
+        // Kiểm tra đánh dấu đáp án đúng (*A., A*., *a), [ĐÚNG], <u>...</u>)
         let isCorrectLine = false;
-        if (/^\s*\*([A-D]\s*[\.\)])/i.test(line)) {
+        if (/^\s*\*([A-Da-d]\s*[\.\)])/i.test(line)) {
           isCorrectLine = true;
-          line = line.replace(/^\s*\*([A-D]\s*[\.\)])/, '$1');
-        } else if (/^\s*([A-D])\*\s*([\.\)])/i.test(line)) {
+          line = line.replace(/^\s*\*([A-Da-d]\s*[\.\)])/, '$1');
+        } else if (/^\s*([A-Da-d])\*\s*([\.\)])/i.test(line)) {
           isCorrectLine = true;
-          line = line.replace(/^\s*([A-D])\*\s*([\.\)])/, '$1$2');
+          line = line.replace(/^\s*([A-Da-d])\*\s*([\.\)])/, '$1$2');
         }
         if (/\[ĐÚNG\]/i.test(line)) {
           isCorrectLine = true;

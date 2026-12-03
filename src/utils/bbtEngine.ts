@@ -1116,6 +1116,7 @@ export function renderBBTToCanvas(
     fontFamily?: string;
     strokeChoice?: MathStrokeChoice;
     isBold?: boolean;
+    isItalic?: boolean;
   }
 ): void {
   const ctx = canvas.getContext('2d');
@@ -1125,6 +1126,7 @@ export function renderBBTToCanvas(
   const fontFamily = options?.fontFamily ?? '"Times New Roman", "STIX Two Text", "Cambria Math", serif';
   const strokeChoice = options?.strokeChoice ?? 'standard';
   const isBold = options?.isBold ?? true;
+  const isItalic = options?.isItalic ?? true;
   const strokeMultiplier = strokeChoice === 'thin' ? 0.75 : strokeChoice === 'bold' ? 1.4 : 1.0;
   const numPoints = data.points.length;
   // Bảng biến thiên có kích thước vừa phải, gọn gàng chuẩn Word
@@ -1185,7 +1187,7 @@ export function renderBBTToCanvas(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const headerFontSz = Math.round(25 * fontScale);
-  ctx.font = `italic ${isBold ? 'bold ' : 'normal '}${headerFontSz}px ${fontFamily}`;
+  ctx.font = `${isItalic ? 'italic ' : ''}${isBold ? 'bold ' : 'normal '}${headerFontSz}px ${fontFamily}`;
   ctx.fillText('x', tableX + headerColWidth / 2, tableY + row1H / 2);
   ctx.fillText("y'", tableX + headerColWidth / 2, lineY1 + row2H / 2);
   ctx.fillText('y', tableX + headerColWidth / 2, lineY2 + row3H / 2);
