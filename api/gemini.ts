@@ -1,11 +1,12 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODELS = [
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-3.5-flash',
-  'gemini-2.5-flash',
 ];
+
+let cachedWorkingModel: string | null = null;
 
 async function discoverModels(apiKey: string): Promise<string[]> {
   try {
@@ -88,7 +89,9 @@ export default async function handler(req: any, res: any) {
       ];
     }
 
-    const modelsPool = Array.from(new Set([model, ...DEFAULT_MODELS].filter(Boolean) as string[]));
+    const modelsPool = Array.from(
+      new Set([model, cachedWorkingModel, ...DEFAULT_MODELS].filter(Boolean) as string[])
+    );
     const errors: string[] = [];
 
     for (const currentKey of keysToTry) {
@@ -101,10 +104,11 @@ export default async function handler(req: any, res: any) {
               contents,
               config: {
                 temperature: typeof temperature === 'number' ? temperature : 0.4,
-                maxOutputTokens: 8192,
+                maxOutputTokens: 4096,
               },
             });
             if (response?.text) {
+              cachedWorkingModel = modelName;
               return response.text;
             }
           } catch (err: any) {

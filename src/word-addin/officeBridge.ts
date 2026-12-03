@@ -270,6 +270,8 @@ export async function insertAiContentIntoWord(
   if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
     await window.Word.run(async (context: any) => {
       let cursor = context.document.getSelection();
+      cursor.insertText('', window.Word.InsertLocation.replace);
+      let hasInsertedAny = false;
 
       for (let i = 0; i < lines.length; i++) {
         let line = lines[i];
@@ -278,18 +280,25 @@ export async function insertAiContentIntoWord(
         const visualMatch = line.match(/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i);
         if (visualMatch) {
           if (autoDrawGraphs && renderVisualBlob) {
-            const isBbt = /BBT/i.test(line);
-            const expr = visualMatch[1].trim();
-            const blob = await renderVisualBlob(isBbt ? 'bbt' : 'graph', expr);
-            if (blob) {
-              const base64 = await blobToBase64(blob);
-              const pic = cursor.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.after);
-              if (widthCm > 0) {
-                pic.lockAspectRatio = true;
-                pic.width = Math.round(widthCm * 28.3465);
+            try {
+              const isBbt = /BBT/i.test(line);
+              const expr = visualMatch[1].trim();
+              const blob = await renderVisualBlob(isBbt ? 'bbt' : 'graph', expr);
+              if (blob) {
+                const base64 = await blobToBase64(blob);
+                const imgPara = cursor.insertParagraph('', window.Word.InsertLocation.after);
+                const imgRange = imgPara.getRange(window.Word.RangeLocation.start);
+                const pic = imgRange.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.start);
+                if (widthCm > 0) {
+                  pic.lockAspectRatio = true;
+                  pic.width = Math.round(widthCm * 28.3465);
+                }
+                cursor = imgPara.getRange(window.Word.RangeLocation.end);
+                hasInsertedAny = true;
+                imagesInserted += 1;
               }
-              cursor = pic.insertParagraph('', window.Word.InsertLocation.after);
-              imagesInserted += 1;
+            } catch {
+              // Bỏ qua lỗi vẽ hình để không làm mất các câu hỏi phía sau
             }
           }
           continue;
@@ -314,15 +323,17 @@ export async function insertAiContentIntoWord(
         }
 
         const finalLine = transformText ? transformText(line) : line;
+        const prefix = hasInsertedAny ? '\n' : '';
         const insertedRange = cursor.insertText(
-          finalLine + (i < lines.length - 1 ? '\n' : ''),
-          i === 0 ? window.Word.InsertLocation.replace : window.Word.InsertLocation.after
+          prefix + finalLine,
+          window.Word.InsertLocation.after
         );
 
         if (isCorrectLine && underlineCorrect) {
           insertedRange.font.underline = window.Word.UnderlineType?.single ?? 'Single';
         }
-        cursor = insertedRange;
+        cursor = insertedRange.getRange(window.Word.RangeLocation.end);
+        hasInsertedAny = true;
       }
 
       await context.sync();
