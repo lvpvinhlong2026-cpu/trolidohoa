@@ -278,7 +278,7 @@ export default function AiAssistantPanel({
 
   const buildSystemPrompt = (): string => {
     const drawInstruction = autoDrawGraphs
-      ? `\n- Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới đề câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (ví dụ: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]).`
+      ? `\n- Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.`
       : '';
 
     let formatInstruction = '';
@@ -322,7 +322,10 @@ export default function AiAssistantPanel({
       'Quy tắc trình bày:',
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
-      '- Đảm bảo đáp số chính xác 100%, tuân thủ đúng loại hàm số/chủ đề mà giáo viên yêu cầu (vd: bậc hai chia bậc nhất thì phải dùng phân thức $(ax^2+bx+c)/(dx+e)$).',
+      '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, loại hàm số, nội dung cần hỏi), không tự ý đổi sang dạng câu hỏi khác:',
+      '  + Nếu yêu cầu "hai chia bậc nhất" / "bậc hai chia bậc nhất" / "bậc 2/1" / "hàm 2/1": BẮT BUỘC dùng hàm phân thức bậc 2 trên bậc 1 dạng $y = \\frac{ax^2+bx+c}{dx+e}$ (với $a \\neq 0, d \\neq 0$, tử không chia hết cho mẫu, vd: $\\frac{x^2-2x+2}{x-1}$ hoặc $\\frac{x^2+2x}{x+1}$). TUYỆT ĐỐI KHÔNG dùng hàm bậc 1 trên bậc 1 $\\frac{ax+b}{cx+d}$.',
+      '  + Nếu yêu cầu "hỏi phương trình hàm số" / "tìm hàm số" / "nhận dạng đồ thị": Đề bài PHẢI hỏi xác định công thức hàm số từ đồ thị (ví dụ: "Đường cong trong hình bên là đồ thị của hàm số nào dưới đây?"), KHÔNG ghi sẵn công thức tổng quát kiểu $y = \\frac{ax+b}{cx+d}$ rồi hỏi "Mệnh đề nào dưới đây đúng?". Các phương án A, B, C, D phải là 4 phương trình hàm số cụ thể cùng dạng, trong đó đúng 1 đáp án trùng khớp chính xác với biểu thức trong thẻ [VẼ_ĐỒ_THỊ: ...].',
+      '- Đảm bảo đáp số chính xác 100%.',
       formatInstruction,
       solutionInstruction,
       drawInstruction,
@@ -358,7 +361,13 @@ export default function AiAssistantPanel({
     }
 
     const models = Array.from(
-      new Set([cachedModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-flash'].filter(Boolean))
+      new Set([
+        ...(cachedModel && !/lite/i.test(cachedModel) ? [cachedModel] : []),
+        'gemini-3.8-flash',
+        'gemini-3.5-flash',
+        'gemini-3.5-flash-lite',
+        cachedModel,
+      ].filter(Boolean))
     );
     let lastErr = '';
 
@@ -371,7 +380,7 @@ export default function AiAssistantPanel({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts }],
-              generationConfig: { temperature: 0.4, maxOutputTokens: 4096 },
+              generationConfig: { temperature: 0.3, maxOutputTokens: 4096 },
             }),
           });
           const json = await r.json();
@@ -428,10 +437,10 @@ export default function AiAssistantPanel({
         signal: controller.signal,
         body: JSON.stringify({
           prompt: fullPrompt,
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-3.8-flash',
           apiKey: apiKeysText.trim() || undefined,
           imageBase64: refImageDataUrl || undefined,
-          temperature: 0.4,
+          temperature: 0.3,
         }),
       });
 
