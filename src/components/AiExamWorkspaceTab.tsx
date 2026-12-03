@@ -1,12 +1,10 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Sparkles, Shuffle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
 import AiAssistantPanel from '../word-addin/AiAssistantPanel';
-import ExamToolsPanel from '../word-addin/ExamToolsPanel';
+import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
 
 /**
- * Giao diện tích hợp 2 cột cho Web App chính:
- * - Cột trái: Trợ lý AI soạn đề & câu hỏi Toán
- * - Cột phải: Chuẩn hóa đề & Trộn đề trắc nghiệm DOCX
+ * Giao diện Trợ lý AI Soạn đề & Giải Toán trên Web App chính.
  */
 export default function AiExamWorkspaceTab() {
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -16,20 +14,21 @@ export default function AiExamWorkspaceTab() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const noopRenderVisualBlob = async () => null;
+  const handleRenderVisualBlob = async (kind: 'graph' | 'bbt', expr: string) => {
+    const asset = await renderAiVisualAsset(kind, expr);
+    return asset?.blob ?? null;
+  };
 
   return (
-    <div className="p-4 max-w-6xl mx-auto space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
-        <div>
-          <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#0d7377]" />
-            <span>Trợ lý AI & Công cụ Đề thi Toán học</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Soạn câu hỏi Toán bằng Gemini AI, chuẩn hóa định dạng và trộn đề xuất file Word (.docx) ngay trên một màn hình.
-          </p>
-        </div>
+    <div className="p-4 max-w-3xl mx-auto space-y-4">
+      <div className="pb-2 border-b border-slate-200 dark:border-slate-700">
+        <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-[#0d7377]" />
+          <span>Trợ lý AI Soạn đề & Giải Toán</span>
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Tạo câu hỏi tương tự từ ảnh chụp hoặc văn bản sao chép, hiểu công thức toán học và tự động vẽ hình minh họa 300 DPI.
+        </p>
       </div>
 
       {toast && (
@@ -51,28 +50,12 @@ export default function AiExamWorkspaceTab() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <section className="bg-slate-50/70 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#0d7377] pb-1 border-b border-slate-200/80">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>1. Trợ lý AI Soạn đề & Giải Toán</span>
-          </div>
-          <AiAssistantPanel
-            isWordHost={false}
-            widthCm={8}
-            renderVisualBlob={noopRenderVisualBlob}
-            onToast={showToast}
-          />
-        </section>
-
-        <section className="bg-slate-50/70 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-[#0d7377] pb-1 border-b border-slate-200/80">
-            <Shuffle className="w-3.5 h-3.5" />
-            <span>2. Chuẩn hóa & Trộn đề trắc nghiệm (.docx)</span>
-          </div>
-          <ExamToolsPanel isWordHost={false} onToast={showToast} />
-        </section>
-      </div>
+      <AiAssistantPanel
+        isWordHost={false}
+        widthCm={8}
+        renderVisualBlob={handleRenderVisualBlob}
+        onToast={showToast}
+      />
     </div>
   );
 }

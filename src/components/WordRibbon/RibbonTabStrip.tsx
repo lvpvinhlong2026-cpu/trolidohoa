@@ -34,7 +34,7 @@ const TABS: { id: RibbonTabId; label: string }[] = [
   { id: 'trig_angle', label: 'Góc lượng giác' },
   { id: 'stats_prob', label: 'Thống kê & Xác suất' },
   { id: 'space_3d', label: 'Không Gian 3D & Oxyz' },
-  { id: 'ai_exam', label: 'Trợ lý AI & Đề thi' },
+  { id: 'ai_exam', label: 'Trợ lý AI' },
 ];
 
 export default function RibbonTabStrip({

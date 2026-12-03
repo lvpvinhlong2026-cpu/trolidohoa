@@ -18,11 +18,9 @@ import {
   Upload,
   X,
   Loader2,
-  Shuffle,
   GitFork
 } from 'lucide-react';
 import AiAssistantPanel from './AiAssistantPanel';
-import ExamToolsPanel from './ExamToolsPanel';
 
 const InequalityGraphTool = lazy(() => import('../components/InequalityGraphTool'));
 const NumberLineTool = lazy(() => import('../components/NumberLineTool'));
@@ -53,7 +51,7 @@ import {
   OfficeStatus
 } from './officeBridge';
 
-type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai' | 'exam' | 'more';
+type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai' | 'more';
 type GraphSubMode = 'oxy' | 'inequality' | 'number_line';
 type BbtSubMode = 'auto' | 'custom';
 type TreeSubMode = 'prob_tree' | 'analysis_tree';
@@ -611,17 +609,6 @@ export default function WordAddinApp() {
           <span>Trợ lý AI</span>
         </button>
         <button
-          onClick={() => setActiveTab('exam')}
-          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
-            activeTab === 'exam'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
-              : 'border-transparent text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Shuffle className="w-3.5 h-3.5" />
-          <span>Đề thi</span>
-        </button>
-        <button
           onClick={() => setActiveTab('more')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'more'
@@ -989,13 +976,6 @@ export default function WordAddinApp() {
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
             renderVisualBlob={renderVisualBlob}
-            onToast={showToast}
-          />
-        )}
-
-        {activeTab === 'exam' && (
-          <ExamToolsPanel
-            isWordHost={officeStatus.isWordHost}
             onToast={showToast}
           />
         )}

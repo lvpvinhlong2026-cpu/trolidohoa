@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Sparkles,
   KeyRound,
@@ -11,28 +11,41 @@ import {
   ScanText,
   Loader2,
   ExternalLink,
+  ClipboardPaste,
+  Download,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
+import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
 import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge';
 
 const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
 const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
 
-type TaskGroup = 'exam' | 'similar' | 'solve' | 'lesson';
+type TaskGroup = 'similar' | 'exam' | 'solve' | 'lesson';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
+type SimilarLevel = 'same_form' | 'equivalent' | 'harder';
+
+interface RenderedFigure {
+  id: string;
+  kind: 'graph' | 'bbt';
+  expr: string;
+  dataUrl: string;
+  blob: Blob;
+}
 
 interface AiAssistantPanelProps {
   isWordHost: boolean;
   widthCm: number;
-  renderVisualBlob: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
+  renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
   onToast: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const TASK_LABELS: Record<TaskGroup, string> = {
-  exam: 'Soạn đề & câu hỏi',
-  similar: 'Đề tương tự (7991)',
-  solve: 'Giải chi tiết',
-  lesson: 'Giáo án (5512)',
+  similar: 'Tạo câu hỏi tương tự (Ảnh / Copy)',
+  exam: 'Soạn đề & câu hỏi mới',
+  solve: 'Giải chi tiết & Biện luận',
+  lesson: 'Soạn giáo án (5512)',
 };
 
 const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
@@ -42,18 +55,30 @@ const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
   essay: 'Tự luận',
 };
 
+const LEVEL_LABELS: Record<SimilarLevel, string> = {
+  same_form: 'Giữ nguyên dạng (đổi số)',
+  equivalent: 'Tương đương mức độ',
+  harder: 'Nâng cao hơn',
+};
+
 export default function AiAssistantPanel({
   isWordHost,
   widthCm,
   renderVisualBlob,
   onToast,
 }: AiAssistantPanelProps) {
-  const [taskGroup, setTaskGroup] = useState<TaskGroup>('exam');
+  const [taskGroup, setTaskGroup] = useState<TaskGroup>('similar');
   const [template, setTemplate] = useState<QuestionTemplate>('mc4');
+  const [similarCount, setSimilarCount] = useState<number>(3);
+  const [similarLevel, setSimilarLevel] = useState<SimilarLevel>('same_form');
+  const [includeSolution, setIncludeSolution] = useState<boolean>(false);
+
   const [prompt, setPrompt] = useState<string>(
-    'Soạn 3 câu hỏi trắc nghiệm khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)'
+    'Dán câu hỏi gốc vào đây hoặc Ctrl+V / Chọn ảnh đề mẫu để AI tạo câu hỏi tương tự.'
   );
-  const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>('omml');
+  const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
+    isWordHost ? 'omml' : 'latex'
+  );
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
 
@@ -73,6 +98,7 @@ export default function AiAssistantPanel({
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
+  const [renderedFigures, setRenderedFigures] = useState<RenderedFigure[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSaveApiKeys = (value: string) => {
@@ -89,33 +115,89 @@ export default function AiAssistantPanel({
     .map((k) => k.trim())
     .filter(Boolean).length;
 
+  // Tự động vẽ hình minh họa mỗi khi resultText có thẻ [VẼ_ĐỒ_THỊ: ...] hoặc [VẼ_BBT: ...]
+  useEffect(() => {
+    if (!resultText.trim() || !autoDrawGraphs) {
+      setRenderedFigures([]);
+      return;
+    }
+
+    let cancelled = false;
+    const lines = resultText.replace(/\r\n/g, '\n').split('\n');
+    const tags: { kind: 'graph' | 'bbt'; expr: string }[] = [];
+
+    for (const line of lines) {
+      const m = line.match(
+        /^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i
+      );
+      if (m) {
+        const isBbt = /BBT/i.test(line);
+        tags.push({ kind: isBbt ? 'bbt' : 'graph', expr: m[1].trim() });
+      }
+    }
+
+    if (tags.length === 0) {
+      setRenderedFigures([]);
+      return;
+    }
+
+    (async () => {
+      const figs: RenderedFigure[] = [];
+      for (let i = 0; i < tags.length; i++) {
+        const t = tags[i];
+        const asset = await renderAiVisualAsset(t.kind, t.expr);
+        if (asset && !cancelled) {
+          figs.push({
+            id: `${t.kind}-${i}-${t.expr}`,
+            kind: t.kind,
+            expr: t.expr,
+            dataUrl: asset.dataUrl,
+            blob: asset.blob,
+          });
+        }
+      }
+      if (!cancelled) {
+        setRenderedFigures(figs);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [resultText, autoDrawGraphs]);
+
   const handleReadSelection = async () => {
     try {
       const selected = await getSelectedTextFromWord();
       if (!selected) {
-        onToast('Hãy bôi đen đoạn đề hoặc hàm số trong Word trước.', 'info');
+        onToast('Hãy bôi đen câu hỏi hoặc hàm số trong Word trước.', 'info');
         return;
       }
-      setPrompt((prev) => (prev.trim() ? `${prev.trim()}\n\nNội dung từ Word:\n${selected}` : selected));
-      onToast('Đã lấy nội dung đang chọn từ Word!', 'success');
+      setPrompt(selected);
+      onToast('Đã lấy câu hỏi từ Word!', 'success');
     } catch {
       onToast('Không thể đọc vùng chọn từ Word.', 'error');
     }
   };
 
+  const loadImageFile = (file: File, label?: string) => {
+    setRefFileName(label || file.name || 'Ảnh câu hỏi');
+    const reader = new FileReader();
+    reader.onload = () => {
+      setRefImageDataUrl(typeof reader.result === 'string' ? reader.result : null);
+      setRefText('');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleUploadReference = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setRefFileName(file.name);
 
     if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setRefImageDataUrl(typeof reader.result === 'string' ? reader.result : null);
-        setRefText('');
-      };
-      reader.readAsDataURL(file);
+      loadImageFile(file);
     } else {
+      setRefFileName(file.name);
       const reader = new FileReader();
       reader.onload = () => {
         setRefText(typeof reader.result === 'string' ? reader.result.slice(0, 8000) : '');
@@ -125,22 +207,92 @@ export default function AiAssistantPanel({
     }
   };
 
+  const handlePasteClipboard = async () => {
+    try {
+      if (navigator.clipboard && 'read' in navigator.clipboard) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            loadImageFile(new File([blob], 'anh-dan-clipboard.png', { type: imgType }), 'Ảnh từ Clipboard');
+            onToast('Đã dán ảnh câu hỏi từ Clipboard!', 'success');
+            return;
+          }
+          if (item.types.includes('text/plain')) {
+            const textBlob = await item.getType('text/plain');
+            const text = await textBlob.text();
+            if (text.trim()) {
+              setPrompt(text.trim());
+              onToast('Đã dán văn bản câu hỏi từ Clipboard!', 'success');
+              return;
+            }
+          }
+        }
+      }
+      const fallbackText = await navigator.clipboard.readText();
+      if (fallbackText.trim()) {
+        setPrompt(fallbackText.trim());
+        onToast('Đã dán văn bản câu hỏi!', 'success');
+      } else {
+        onToast('Clipboard không có ảnh hoặc văn bản.', 'info');
+      }
+    } catch {
+      onToast('Hãy bấm Ctrl+V trực tiếp vào ô nội dung bên dưới.', 'info');
+    }
+  };
+
+  const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) {
+          loadImageFile(file, 'Ảnh dán (Ctrl+V)');
+          onToast('Đã nhận ảnh câu hỏi vừa dán!', 'success');
+        }
+        return;
+      }
+    }
+  };
+
   const buildSystemPrompt = (): string => {
     const drawInstruction = autoDrawGraphs
-      ? `\n- Nếu có đồ thị/BBT hàm số cụ thể, thêm 1 dòng dưới đề câu: [VẼ_ĐỒ_THỊ: f(x)] hoặc [VẼ_BBT: f(x)] (vd: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]).`
+      ? `\n- Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới đề câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (ví dụ: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]).`
       : '';
 
     const answerMarkerInstruction = underlineCorrect
       ? `\n- Đánh dấu đáp án đúng bằng dấu * trước chữ cái (vd: *A. ...), mỗi phương án 1 dòng.`
       : `\n- Ghi đáp án đúng ở cuối mỗi câu.`;
 
+    const solutionInstruction = includeSolution
+      ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
+      : '';
+
+    const taskInstruction =
+      taskGroup === 'similar'
+        ? [
+            `Nhiệm vụ: Đọc hiểu kỹ câu hỏi gốc (từ ảnh hoặc văn bản, kể cả mọi công thức toán học, ký hiệu, hình vẽ nếu có) và tạo ra ${similarCount} câu hỏi TƯƠNG TỰ.`,
+            `Mức độ biến đổi: ${LEVEL_LABELS[similarLevel]}.`,
+            `Định dạng đầu ra: ${TEMPLATE_LABELS[template]}.`,
+          ].join(' ')
+        : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng: ${TEMPLATE_LABELS[template]}.`;
+
     return [
-      `Bạn là Trợ lý AI Toán học. Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng: ${TEMPLATE_LABELS[template]}.`,
-      '- Trình bày ngắn gọn, chuẩn sư phạm, đánh số "Câu 1.", "Câu 2.", ... Công thức đặt trong $...$.',
+      'Bạn là Trợ lý AI chuyên môn Toán học THPT/THCS tại Việt Nam, hiểu sâu mọi công thức toán học từ ảnh chụp hoặc văn bản sao chép.',
+      taskInstruction,
+      'Quy tắc trình bày:',
+      '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
+      '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
+      '- Đảm bảo đáp số và các phương án nhiễu tính toán chính xác 100%.',
       answerMarkerInstruction,
+      solutionInstruction,
       drawInstruction,
-      refText ? `\nTài liệu tham khảo:\n${refText}` : '',
-      `\nYêu cầu:\n${prompt.trim()}`,
+      refText ? `\nNội dung tệp tham khảo:\n${refText}` : '',
+      prompt.trim() ? `\nCâu hỏi gốc / Yêu cầu của giáo viên:\n${prompt.trim()}` : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -208,8 +360,8 @@ export default function AiAssistantPanel({
   };
 
   const handleGenerate = async () => {
-    if (!prompt.trim() && !refImageDataUrl) {
-      const msg = 'Vui lòng nhập yêu cầu hoặc đính kèm tài liệu.';
+    if (!prompt.trim() && !refImageDataUrl && !refText.trim()) {
+      const msg = 'Vui lòng dán câu hỏi gốc, chọn ảnh hoặc nhập yêu cầu.';
       setErrorMsg(msg);
       onToast(msg, 'error');
       return;
@@ -219,16 +371,15 @@ export default function AiAssistantPanel({
     setIsGenerating(true);
     const fullPrompt = buildSystemPrompt();
 
-    // Nếu đã nhập API key riêng, gọi trực tiếp Gemini API để phản hồi nhanh nhất (không qua trung gian)
     if (parsedKeysCount > 0) {
       try {
         const directText = await callGeminiDirectFallback(fullPrompt);
         setResultText(directText);
-        onToast('AI đã soạn xong!', 'success');
+        onToast('AI đã tạo xong!', 'success');
         setIsGenerating(false);
         return;
       } catch {
-        // Thử tiếp qua /api/gemini nếu gọi trực tiếp bị chặn
+        // Fallback sang /api/gemini nếu gọi trực tiếp bị chặn
       }
     }
 
@@ -259,14 +410,14 @@ export default function AiAssistantPanel({
 
       if (res.ok && data?.text) {
         setResultText(data.text);
-        onToast('AI đã soạn xong!', 'success');
+        onToast('AI đã tạo xong!', 'success');
         return;
       }
 
       if (!data || res.status === 404 || res.status === 504) {
         const directText = await callGeminiDirectFallback(fullPrompt);
         setResultText(directText);
-        onToast('AI đã soạn xong!', 'success');
+        onToast('AI đã tạo xong!', 'success');
         return;
       }
 
@@ -274,7 +425,7 @@ export default function AiAssistantPanel({
     } catch (err: any) {
       const msg =
         err?.name === 'AbortError'
-          ? 'Quá thời gian chờ (30s). Hãy thử lại hoặc giảm số câu hỏi.'
+          ? 'Quá thời gian chờ (30s). Hãy thử lại hoặc giảm số câu.'
           : err?.message || 'Không thể kết nối tới AI.';
       setErrorMsg(msg);
       onToast(msg, 'error');
@@ -294,7 +445,12 @@ export default function AiAssistantPanel({
         autoDrawGraphs,
         widthCm: widthCm || 7,
         transformText: formulaMode === 'unicode' ? convertLatexToUnicode : undefined,
-        renderVisualBlob,
+        renderVisualBlob:
+          renderVisualBlob ??
+          (async (kind, expr) => {
+            const asset = await renderAiVisualAsset(kind, expr);
+            return asset?.blob ?? null;
+          }),
       });
       onToast(res.message, res.mode === 'word' ? 'success' : 'info');
     } catch (err: any) {
@@ -308,15 +464,33 @@ export default function AiAssistantPanel({
     if (!resultText.trim()) return;
     const text = formulaMode === 'unicode' ? convertLatexToUnicode(resultText) : resultText;
     await navigator.clipboard.writeText(text);
-    onToast('Đã sao chép kết quả!', 'success');
+    onToast('Đã sao chép văn bản kết quả!', 'success');
+  };
+
+  const handleCopyFigure = async (fig: RenderedFigure) => {
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': fig.blob })]);
+        onToast(`Đã sao chép hình ${fig.expr} (300 DPI)!`, 'success');
+      }
+    } catch {
+      onToast('Không thể sao chép ảnh vào Clipboard.', 'error');
+    }
+  };
+
+  const handleDownloadFigure = (fig: RenderedFigure) => {
+    const a = document.createElement('a');
+    a.href = fig.dataUrl;
+    a.download = `HinhMinhHoa_${fig.kind}.png`;
+    a.click();
   };
 
   return (
     <div className="space-y-2">
-      {/* Khung cấu hình gọn */}
+      {/* Khung cấu hình */}
       <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
-        {/* Hàng nút tiện ích trên cùng: API Key + Tệp mẫu */}
-        <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-slate-100">
+        {/* Hàng nút tiện ích trên cùng */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-100">
           <button
             type="button"
             onClick={() => setShowApiKeys((v) => !v)}
@@ -331,29 +505,25 @@ export default function AiAssistantPanel({
           </button>
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handlePasteClipboard}
+              className="px-2 py-1 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
+              title="Dán ảnh chụp câu hỏi hoặc văn bản từ Clipboard"
+            >
+              <ClipboardPaste className="w-3 h-3" />
+              <span>Dán ảnh / Đề</span>
+            </button>
+
             <label className="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1">
               <Upload className="w-3 h-3" />
-              <span className="max-w-[95px] truncate">{refFileName || 'Đính kèm mẫu'}</span>
+              <span>Chọn ảnh</span>
               <input type="file" accept="image/*,.txt,.md" onChange={handleUploadReference} className="hidden" />
             </label>
-            {refFileName && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRefFileName('');
-                  setRefImageDataUrl(null);
-                  setRefText('');
-                }}
-                className="p-1 rounded border border-slate-200 text-slate-400 hover:text-rose-600"
-                title="Xóa tệp"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Ô nhập API Key (thu gọn mặc định) */}
+        {/* Ô nhập API Key */}
         {showApiKeys && (
           <div className="p-2 rounded bg-slate-50 border border-slate-200 space-y-1.5">
             <div className="flex items-center justify-between gap-1">
@@ -378,7 +548,7 @@ export default function AiAssistantPanel({
           </div>
         )}
 
-        {/* 2 cột: Nhóm việc & Mẫu */}
+        {/* Nhóm việc & Mẫu */}
         <div className="grid grid-cols-2 gap-1.5">
           <select
             value={taskGroup}
@@ -405,10 +575,82 @@ export default function AiAssistantPanel({
           </select>
         </div>
 
-        {/* Ô nhập yêu cầu */}
+        {/* Tùy chọn riêng cho Tạo câu hỏi tương tự */}
+        {taskGroup === 'similar' && (
+          <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded bg-teal-50/60 border border-teal-100 text-[10px]">
+            <div>
+              <span className="block text-slate-500 mb-0.5">Số câu tạo</span>
+              <select
+                value={similarCount}
+                onChange={(e) => setSimilarCount(Number(e.target.value))}
+                className="w-full px-1.5 py-1 rounded border border-slate-200 bg-white font-semibold"
+              >
+                {[1, 2, 3, 5, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} câu
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <span className="block text-slate-500 mb-0.5">Mức độ</span>
+              <select
+                value={similarLevel}
+                onChange={(e) => setSimilarLevel(e.target.value as SimilarLevel)}
+                className="w-full px-1.5 py-1 rounded border border-slate-200 bg-white font-medium"
+              >
+                {Object.entries(LEVEL_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex items-end pb-1 gap-1 cursor-pointer text-slate-700 font-medium">
+              <input
+                type="checkbox"
+                checked={includeSolution}
+                onChange={(e) => setIncludeSolution(e.target.checked)}
+                className="accent-[#0d7377]"
+              />
+              <span>Kèm lời giải</span>
+            </label>
+          </div>
+        )}
+
+        {/* Xem trước ảnh câu hỏi mẫu nếu có */}
+        {(refImageDataUrl || refFileName) && (
+          <div className="relative p-1.5 rounded border border-slate-200 bg-slate-50 flex items-center gap-2">
+            {refImageDataUrl ? (
+              <img
+                src={refImageDataUrl}
+                alt="Ảnh câu hỏi mẫu"
+                className="max-h-24 rounded border border-slate-200 bg-white object-contain"
+              />
+            ) : (
+              <span className="text-[10.5px] text-slate-600 truncate">{refFileName}</span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setRefFileName('');
+                setRefImageDataUrl(null);
+                setRefText('');
+              }}
+              className="ml-auto p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-rose-600"
+              title="Xóa ảnh/tệp mẫu"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {/* Ô nhập câu hỏi gốc / yêu cầu (hỗ trợ Ctrl+V ảnh trực tiếp) */}
         <div>
           <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-semibold text-slate-500">Yêu cầu (Ctrl+Enter)</span>
+            <span className="text-[10px] font-semibold text-slate-500">
+              Câu hỏi gốc / Yêu cầu (Ctrl+V ảnh hoặc Ctrl+Enter gửi)
+            </span>
             {isWordHost && (
               <button
                 type="button"
@@ -423,6 +665,7 @@ export default function AiAssistantPanel({
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={handleTextareaPaste}
             onKeyDown={(e) => {
               if (e.ctrlKey && e.key === 'Enter') {
                 e.preventDefault();
@@ -431,7 +674,7 @@ export default function AiAssistantPanel({
             }}
             rows={3}
             className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
-            placeholder="Nhập yêu cầu soạn đề, giải bài..."
+            placeholder="Dán câu hỏi copy từ Word/PDF hoặc Ctrl+V ảnh chụp đề vào đây..."
           />
         </div>
 
@@ -484,6 +727,7 @@ export default function AiAssistantPanel({
             type="button"
             onClick={() => {
               setResultText('');
+              setRenderedFigures([]);
               setErrorMsg(null);
             }}
             className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
@@ -500,13 +744,13 @@ export default function AiAssistantPanel({
         )}
       </div>
 
-      {/* Kết quả */}
+      {/* Kết quả văn bản + hình tự động vẽ */}
       {resultText && (
         <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1 font-bold text-[11px] text-[#0d7377]">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Kết quả</span>
+              <span>Kết quả AI</span>
             </span>
             <span className="text-[10px] text-slate-400">
               {formulaMode === 'omml'
@@ -523,6 +767,50 @@ export default function AiAssistantPanel({
             rows={8}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
           />
+
+          {/* Hiển thị các hình vẽ 300 DPI được AI tự động tạo */}
+          {renderedFigures.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-100">
+              <div className="flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
+                <ImageIcon className="w-3.5 h-3.5 text-[#0d7377]" />
+                <span>Hình minh họa tự động ({renderedFigures.length} hình - 300 DPI):</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {renderedFigures.map((fig) => (
+                  <div
+                    key={fig.id}
+                    className="p-1.5 rounded border border-slate-200 bg-slate-50 flex flex-col items-center gap-1.5"
+                  >
+                    <img
+                      src={fig.dataUrl}
+                      alt={fig.expr}
+                      className="max-h-36 object-contain rounded bg-white border border-slate-100"
+                    />
+                    <div className="w-full flex items-center justify-between gap-1 text-[10px]">
+                      <span className="truncate font-mono text-slate-600">{fig.expr}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyFigure(fig)}
+                          className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
+                        >
+                          Copy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadFigure(fig)}
+                          className="p-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700"
+                          title="Tải PNG 300 DPI"
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex gap-1.5">
             <button
