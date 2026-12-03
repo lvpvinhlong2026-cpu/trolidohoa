@@ -17,8 +17,11 @@ import {
   ChevronUp,
   Upload,
   X,
-  Loader2
+  Loader2,
+  Shuffle
 } from 'lucide-react';
+import AiAssistantPanel from './AiAssistantPanel';
+import ExamToolsPanel from './ExamToolsPanel';
 import {
   analyzeFunction,
   parseFunctionCoeffs,
@@ -43,7 +46,7 @@ import {
   OfficeStatus
 } from './officeBridge';
 
-type AddinTab = 'graph' | 'bbt' | 'more';
+type AddinTab = 'graph' | 'bbt' | 'ai' | 'exam' | 'more';
 
 const PRESET_FUNCTIONS = [
   { label: 'Bậc 3', expr: 'x^3 - 3x + 2' },
@@ -110,57 +113,91 @@ export default function WordAddinApp() {
     });
   }, []);
 
+  const buildGraphConfig = (exprText: string): GraphConfig => {
+    const parsed = parseFunctionCoeffs(exprText || 'x^3 - 3x + 2');
+    let graphType: GraphConfig['type'] = 'cubic';
+    let a = parsed.a;
+    let b = parsed.b;
+    let c = parsed.c;
+    const d = parsed.d;
+    const e = parsed.e;
+
+    if (parsed.type === 'rational_1_1') {
+      graphType = 'rational';
+    } else if (parsed.type === 'rational_2_1') {
+      graphType = 'rational_2_1';
+    } else if (parsed.type === 'quartic') {
+      graphType = 'quartic';
+    } else if (parsed.type === 'cubic' && Math.abs(parsed.a) < 1e-9 && Math.abs(parsed.b) > 1e-9) {
+      graphType = 'quadratic';
+      a = parsed.b;
+      b = parsed.c;
+      c = parsed.d;
+    }
+
+    const curveWidth = strokeChoice === 'thin' ? 1.8 : strokeChoice === 'bold' ? 3.2 : 2.5;
+    const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
+
+    return {
+      type: graphType,
+      a,
+      b,
+      c,
+      d,
+      e,
+      xMin: axisBounds.xMin,
+      xMax: axisBounds.xMax,
+      yMin: axisBounds.yMin,
+      yMax: axisBounds.yMax,
+      showGrid,
+      showExtrema,
+      showIntersections,
+      showAsymptotes,
+      showExtremaDots,
+      fontFamily,
+      curveWidth,
+      curveColor,
+      isBoldLabels,
+      isItalic: isItalicLabels,
+    };
+  };
+
+  const renderVisualBlob = async (kind: 'graph' | 'bbt', exprText: string): Promise<Blob | null> => {
+    try {
+      const cleanExpr = normalizeWordMathExpression(exprText);
+      const offscreen = document.createElement('canvas');
+      const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
+
+      if (kind === 'graph') {
+        const config = buildGraphConfig(cleanExpr);
+        renderGraphToCanvas(config, offscreen, 2.4, {
+          width: 420,
+          height: 360,
+          fontFamily,
+        });
+      } else {
+        const bbtData = analyzeFunction(cleanExpr || 'x^3 - 3x + 2');
+        renderBBTToCanvas(bbtData, offscreen, 2.4, {
+          fontFamily,
+          strokeChoice,
+          isBold: true,
+        });
+      }
+
+      const cropped = await cropCanvasWithMargin(offscreen, 24, 300);
+      return cropped.blob;
+    } catch {
+      return null;
+    }
+  };
+
   // Vẽ lại Đồ thị 2D khi tham số thay đổi
   useEffect(() => {
     if (activeTab !== 'graph' || !graphCanvasRef.current) return;
     try {
       setRenderError(null);
-      const parsed = parseFunctionCoeffs(expression || 'x^3 - 3x + 2');
-      let graphType: GraphConfig['type'] = 'cubic';
-      let a = parsed.a;
-      let b = parsed.b;
-      let c = parsed.c;
-      const d = parsed.d;
-      const e = parsed.e;
-
-      if (parsed.type === 'rational_1_1') {
-        graphType = 'rational';
-      } else if (parsed.type === 'rational_2_1') {
-        graphType = 'rational_2_1';
-      } else if (parsed.type === 'quartic') {
-        graphType = 'quartic';
-      } else if (parsed.type === 'cubic' && Math.abs(parsed.a) < 1e-9 && Math.abs(parsed.b) > 1e-9) {
-        graphType = 'quadratic';
-        a = parsed.b;
-        b = parsed.c;
-        c = parsed.d;
-      }
-
-      const curveWidth = strokeChoice === 'thin' ? 1.8 : strokeChoice === 'bold' ? 3.2 : 2.5;
       const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
-
-      const config: GraphConfig = {
-        type: graphType,
-        a,
-        b,
-        c,
-        d,
-        e,
-        xMin: axisBounds.xMin,
-        xMax: axisBounds.xMax,
-        yMin: axisBounds.yMin,
-        yMax: axisBounds.yMax,
-        showGrid,
-        showExtrema,
-        showIntersections,
-        showAsymptotes,
-        showExtremaDots,
-        fontFamily,
-        curveWidth,
-        curveColor,
-        isBoldLabels,
-        isItalic: isItalicLabels,
-      };
+      const config = buildGraphConfig(expression || 'x^3 - 3x + 2');
 
       renderGraphToCanvas(config, graphCanvasRef.current, 2.4, {
         width: 420,
@@ -453,39 +490,61 @@ export default function WordAddinApp() {
       </header>
 
       {/* Thanh Tab gọn cho Taskpane */}
-      <nav className="bg-white border-b border-slate-200 flex shrink-0">
+      <nav className="bg-white border-b border-slate-200 flex shrink-0 overflow-x-auto">
         <button
           onClick={() => setActiveTab('graph')}
-          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'graph'
               ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
           <TrendingUp className="w-3.5 h-3.5" />
-          <span>Đồ thị 2D</span>
+          <span>Đồ thị</span>
         </button>
         <button
           onClick={() => setActiveTab('bbt')}
-          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'bbt'
               ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
           <Table className="w-3.5 h-3.5" />
-          <span>Bảng biến thiên</span>
+          <span>BBT</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('ai')}
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
+            activeTab === 'ai'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Trợ lý AI</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('exam')}
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
+            activeTab === 'exam'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Shuffle className="w-3.5 h-3.5" />
+          <span>Đề thi</span>
         </button>
         <button
           onClick={() => setActiveTab('more')}
-          className={`flex-1 py-2 px-2 flex items-center justify-center gap-1.5 font-semibold border-b-2 transition-colors ${
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'more'
               ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
           <ImagePlus className="w-3.5 h-3.5" />
-          <span>Chèn ảnh</span>
+          <span>Ảnh</span>
         </button>
       </nav>
 
@@ -747,6 +806,22 @@ export default function WordAddinApp() {
           </>
         )}
 
+        {activeTab === 'ai' && (
+          <AiAssistantPanel
+            isWordHost={officeStatus.isWordHost}
+            widthCm={widthCm}
+            renderVisualBlob={renderVisualBlob}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'exam' && (
+          <ExamToolsPanel
+            isWordHost={officeStatus.isWordHost}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === 'more' && (
           <div className="space-y-2.5">
             <div className="bg-white rounded-lg border border-slate-200 p-3 shadow-xs space-y-2.5">
@@ -808,7 +883,8 @@ export default function WordAddinApp() {
         )}
       </main>
 
-      {/* Thanh hành động cố định dưới đáy */}
+      {/* Thanh hành động cố định dưới đáy (dùng cho tab Đồ thị, BBT, Chèn ảnh) */}
+      {(activeTab === 'graph' || activeTab === 'bbt' || activeTab === 'more') && (
       <footer className="bg-white border-t border-slate-200 p-2.5 space-y-2 shrink-0 shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-slate-600">Chiều rộng khi chèn:</span>
@@ -859,6 +935,7 @@ export default function WordAddinApp() {
           </button>
         </div>
       </footer>
+      )}
     </div>
   );
 }

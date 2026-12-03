@@ -20,6 +20,7 @@ Write-Host "==========================================================" -Foregro
 # 1. Tạo thư mục catalog riêng trong AppData\Local và chép manifest.xml vào
 New-Item -ItemType Directory -Force -Path $CatalogDir | Out-Null
 Copy-Item -Path $ManifestSrc -Destination (Join-Path $CatalogDir "manifest.xml") -Force
+icacls $CatalogDir /grant "Everyone:(OI)(CI)R" /T 2>&1 | Out-Null
 
 # 2. Dọn đăng ký Developer Registry cũ (tránh trùng lặp ID với Shared Folder)
 $wefDevKey = "HKCU:\Software\Microsoft\Office\16.0\WEF\Developer"

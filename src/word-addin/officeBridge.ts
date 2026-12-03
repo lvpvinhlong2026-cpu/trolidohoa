@@ -170,3 +170,191 @@ export function normalizeWordMathExpression(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Đọc văn bản đang bôi đen trong Word; nếu chưa bôi đen thì đọc toàn bộ thân tài liệu.
+ */
+export async function getDocumentOrSelectionTextFromWord(): Promise<{
+  text: string;
+  source: 'selection' | 'body' | 'none';
+}> {
+  if (typeof window === 'undefined' || !window.Word || typeof window.Word.run !== 'function') {
+    return { text: '', source: 'none' };
+  }
+
+  let text = '';
+  let source: 'selection' | 'body' | 'none' = 'none';
+
+  await window.Word.run(async (context: any) => {
+    const selection = context.document.getSelection();
+    selection.load('text');
+    await context.sync();
+
+    const selText = (selection.text || '').trim();
+    if (selText) {
+      text = selText;
+      source = 'selection';
+      return;
+    }
+
+    const body = context.document.body;
+    body.load('text');
+    await context.sync();
+    text = (body.text || '').trim();
+    source = text ? 'body' : 'none';
+  });
+
+  return { text, source };
+}
+
+/**
+ * Thay thế vùng đang chọn (hoặc toàn bộ tài liệu nếu không bôi đen) bằng văn bản mới.
+ */
+export async function replaceDocumentOrSelectionTextInWord(
+  newText: string
+): Promise<{ mode: 'word' | 'clipboard'; message: string }> {
+  if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
+    await window.Word.run(async (context: any) => {
+      const selection = context.document.getSelection();
+      selection.load('text');
+      await context.sync();
+
+      if ((selection.text || '').trim().length > 0) {
+        selection.insertText(newText, window.Word.InsertLocation.replace);
+      } else {
+        context.document.body.insertText(newText, window.Word.InsertLocation.replace);
+      }
+      await context.sync();
+    });
+
+    return {
+      mode: 'word',
+      message: 'Đã cập nhật nội dung đã chuẩn hóa vào tài liệu Word!',
+    };
+  }
+
+  await navigator.clipboard.writeText(newText);
+  return {
+    mode: 'clipboard',
+    message: 'Đang ở chế độ xem trước: Đã sao chép nội dung vào Clipboard.',
+  };
+}
+
+export interface InsertAiContentOptions {
+  formulaMode: 'latex' | 'unicode';
+  underlineCorrect: boolean;
+  autoDrawGraphs: boolean;
+  widthCm?: number;
+  transformText?: (text: string) => string;
+  renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
+}
+
+/**
+ * Chèn nội dung do AI soạn vào Word, hỗ trợ gạch chân đáp án đúng và tự động vẽ hình minh họa 300 DPI.
+ */
+export async function insertAiContentIntoWord(
+  rawContent: string,
+  options: InsertAiContentOptions
+): Promise<{ mode: 'word' | 'clipboard'; message: string; imagesInserted: number }> {
+  const {
+    underlineCorrect,
+    autoDrawGraphs,
+    widthCm = 7,
+    transformText,
+    renderVisualBlob,
+  } = options;
+
+  const lines = rawContent.replace(/\r\n/g, '\n').split('\n');
+  let imagesInserted = 0;
+
+  if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
+    await window.Word.run(async (context: any) => {
+      let cursor = context.document.getSelection();
+
+      for (let i = 0; i < lines.length; i++) {
+        let line = lines[i];
+
+        // Kiểm tra thẻ tự động vẽ đồ thị / bảng biến thiên: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2] hoặc [VẼ_BBT: ...]
+        const visualMatch = line.match(/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i);
+        if (visualMatch) {
+          if (autoDrawGraphs && renderVisualBlob) {
+            const isBbt = /BBT/i.test(line);
+            const expr = visualMatch[1].trim();
+            const blob = await renderVisualBlob(isBbt ? 'bbt' : 'graph', expr);
+            if (blob) {
+              const base64 = await blobToBase64(blob);
+              const pic = cursor.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.after);
+              if (widthCm > 0) {
+                pic.lockAspectRatio = true;
+                pic.width = Math.round(widthCm * 28.3465);
+              }
+              cursor = pic.insertParagraph('', window.Word.InsertLocation.after);
+              imagesInserted += 1;
+            }
+          }
+          continue;
+        }
+
+        // Kiểm tra đánh dấu đáp án đúng (*A., A*., [ĐÚNG], <u>...</u>)
+        let isCorrectLine = false;
+        if (/^\s*\*([A-D]\s*[\.\)])/i.test(line)) {
+          isCorrectLine = true;
+          line = line.replace(/^\s*\*([A-D]\s*[\.\)])/, '$1');
+        } else if (/^\s*([A-D])\*\s*([\.\)])/i.test(line)) {
+          isCorrectLine = true;
+          line = line.replace(/^\s*([A-D])\*\s*([\.\)])/, '$1$2');
+        }
+        if (/\[ĐÚNG\]/i.test(line)) {
+          isCorrectLine = true;
+          line = line.replace(/\s*\[ĐÚNG\]/gi, '');
+        }
+        if (/<u>([\s\S]*?)<\/u>/i.test(line)) {
+          isCorrectLine = true;
+          line = line.replace(/<\/?u>/gi, '');
+        }
+
+        const finalLine = transformText ? transformText(line) : line;
+        const insertedRange = cursor.insertText(
+          finalLine + (i < lines.length - 1 ? '\n' : ''),
+          i === 0 ? window.Word.InsertLocation.replace : window.Word.InsertLocation.after
+        );
+
+        if (isCorrectLine && underlineCorrect) {
+          insertedRange.font.underline = window.Word.UnderlineType?.single ?? 'Single';
+        }
+        cursor = insertedRange;
+      }
+
+      await context.sync();
+    });
+
+    return {
+      mode: 'word',
+      message:
+        imagesInserted > 0
+          ? `Đã chèn nội dung và ${imagesInserted} hình minh họa 300 DPI vào Word!`
+          : 'Đã chèn nội dung vào tài liệu Word!',
+      imagesInserted,
+    };
+  }
+
+  // Fallback trình duyệt: làm sạch thẻ vẽ & sao chép text
+  const cleanLines = lines
+    .filter((l) => !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l))
+    .map((l) => {
+      let clean = l
+        .replace(/^\s*\*([A-D]\s*[\.\)])/, '$1')
+        .replace(/^\s*([A-D])\*\s*([\.\)])/, '$1$2')
+        .replace(/\s*\[ĐÚNG\]/gi, '')
+        .replace(/<\/?u>/gi, '');
+      return transformText ? transformText(clean) : clean;
+    })
+    .join('\n');
+
+  await navigator.clipboard.writeText(cleanLines);
+  return {
+    mode: 'clipboard',
+    message: 'Đang ở chế độ xem trước: Đã sao chép nội dung vào Clipboard (Ctrl + V vào Word).',
+    imagesInserted: 0,
+  };
+}
