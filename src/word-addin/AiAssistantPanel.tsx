@@ -12,6 +12,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
 import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge';
@@ -301,9 +302,20 @@ export default function AiAssistantPanel({
 
         {showApiKeys && (
           <div className="p-2.5 border-t border-slate-100 space-y-1.5">
-            <p className="text-[10px] text-slate-500 leading-relaxed">
-              Nhập 1 hoặc nhiều Gemini API Key (mỗi dòng 1 key, tối đa ~30 key) để hệ thống tự xoay vòng khi hết lượt.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <p className="text-[10px] text-slate-500 leading-relaxed">
+                Nhập 1 hoặc nhiều Gemini API Key (mỗi dòng 1 key, tối đa ~30 key) để hệ thống tự xoay vòng khi hết lượt.
+              </p>
+              <a
+                href="https://aistudio.google.com/app/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[10px] font-semibold transition-colors shrink-0"
+              >
+                <span>Lấy API Key (Google AI Studio)</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
             <textarea
               value={apiKeysText}
               onChange={(e) => handleSaveApiKeys(e.target.value)}

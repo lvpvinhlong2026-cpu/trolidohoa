@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   TrendingUp,
   Table,
@@ -18,10 +18,17 @@ import {
   Upload,
   X,
   Loader2,
-  Shuffle
+  Shuffle,
+  GitFork
 } from 'lucide-react';
 import AiAssistantPanel from './AiAssistantPanel';
 import ExamToolsPanel from './ExamToolsPanel';
+
+const InequalityGraphTool = lazy(() => import('../components/InequalityGraphTool'));
+const NumberLineTool = lazy(() => import('../components/NumberLineTool'));
+const TableVariationTool = lazy(() => import('../components/TableVariationTool'));
+const ProbabilityTreeEditor = lazy(() => import('../components/ProbabilityTreeEditor'));
+const AnalysisTreeEditor = lazy(() => import('../components/AnalysisTreeEditor'));
 import {
   analyzeFunction,
   parseFunctionCoeffs,
@@ -46,7 +53,10 @@ import {
   OfficeStatus
 } from './officeBridge';
 
-type AddinTab = 'graph' | 'bbt' | 'ai' | 'exam' | 'more';
+type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai' | 'exam' | 'more';
+type GraphSubMode = 'oxy' | 'inequality' | 'number_line';
+type BbtSubMode = 'auto' | 'custom';
+type TreeSubMode = 'prob_tree' | 'analysis_tree';
 
 const PRESET_FUNCTIONS = [
   { label: 'Bậc 3', expr: 'x^3 - 3x + 2' },
@@ -59,6 +69,9 @@ const PRESET_FUNCTIONS = [
 export default function WordAddinApp() {
   const [officeStatus, setOfficeStatus] = useState<OfficeStatus>({ ready: false, isWordHost: false });
   const [activeTab, setActiveTab] = useState<AddinTab>('graph');
+  const [graphSubMode, setGraphSubMode] = useState<GraphSubMode>('oxy');
+  const [bbtSubMode, setBbtSubMode] = useState<BbtSubMode>('auto');
+  const [treeSubMode, setTreeSubMode] = useState<TreeSubMode>('prob_tree');
   const [expression, setExpression] = useState<string>('x^3 - 3x + 2');
 
   // Tùy chọn đồ thị
@@ -100,6 +113,7 @@ export default function WordAddinApp() {
 
   const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bbtCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const embeddedContainerRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ type, text });
@@ -209,6 +223,7 @@ export default function WordAddinApp() {
     }
   }, [
     activeTab,
+    graphSubMode,
     expression,
     showGrid,
     showExtrema,
@@ -225,7 +240,7 @@ export default function WordAddinApp() {
 
   // Vẽ lại Bảng biến thiên khi tham số thay đổi
   useEffect(() => {
-    if (activeTab !== 'bbt' || !bbtCanvasRef.current) return;
+    if (activeTab !== 'bbt' || bbtSubMode !== 'auto' || !bbtCanvasRef.current) return;
     try {
       setRenderError(null);
       const bbtData = analyzeFunction(expression || 'x^3 - 3x + 2');
@@ -238,7 +253,7 @@ export default function WordAddinApp() {
     } catch (err: any) {
       setRenderError(err?.message || 'Không thể lập bảng biến thiên cho biểu thức này.');
     }
-  }, [activeTab, expression, fontChoice, strokeChoice]);
+  }, [activeTab, bbtSubMode, expression, fontChoice, strokeChoice]);
 
   // Lấy hàm số đang bôi đen trong Word
   const handleReadFromWord = async () => {
@@ -256,6 +271,49 @@ export default function WordAddinApp() {
     }
   };
 
+  // Chuyển SVG sang Canvas để xuất PNG 300 DPI
+  const svgToCanvas = (svgEl: SVGSVGElement): Promise<HTMLCanvasElement> => {
+    return new Promise((resolve, reject) => {
+      const rect = svgEl.getBoundingClientRect();
+      const width = Math.max(Math.round(rect.width || Number(svgEl.getAttribute('width')) || 600), 200);
+      const height = Math.max(Math.round(rect.height || Number(svgEl.getAttribute('height')) || 400), 150);
+      const clone = svgEl.cloneNode(true) as SVGSVGElement;
+      clone.setAttribute('width', String(width));
+      clone.setAttribute('height', String(height));
+      if (!clone.getAttribute('xmlns')) {
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      }
+
+      const xml = new XMLSerializer().serializeToString(clone);
+      const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        const scale = 2.5;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          reject(new Error('Không thể khởi tạo Canvas từ SVG.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0, width, height);
+        URL.revokeObjectURL(url);
+        resolve(canvas);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Không thể chuyển sơ đồ SVG sang ảnh PNG.'));
+      };
+      img.src = url;
+    });
+  };
+
   // Lấy Blob ảnh 300 DPI của tab hiện tại
   const getCurrentExportBlob = async (): Promise<Blob> => {
     if (activeTab === 'more') {
@@ -265,11 +323,25 @@ export default function WordAddinApp() {
       return customImageBlob;
     }
 
-    const canvas = activeTab === 'graph' ? graphCanvasRef.current : bbtCanvasRef.current;
-    if (!canvas) {
+    let targetCanvas: HTMLCanvasElement | null = null;
+    if (activeTab === 'graph' && graphSubMode === 'oxy') {
+      targetCanvas = graphCanvasRef.current;
+    } else if (activeTab === 'bbt' && bbtSubMode === 'auto') {
+      targetCanvas = bbtCanvasRef.current;
+    } else if (embeddedContainerRef.current) {
+      targetCanvas = embeddedContainerRef.current.querySelector('canvas');
+      if (!targetCanvas) {
+        const svgEl = embeddedContainerRef.current.querySelector('svg');
+        if (svgEl) {
+          targetCanvas = await svgToCanvas(svgEl as SVGSVGElement);
+        }
+      }
+    }
+
+    if (!targetCanvas) {
       throw new Error('Không tìm thấy vùng vẽ để xuất ảnh.');
     }
-    const cropped = await cropCanvasWithMargin(canvas, 24, 300);
+    const cropped = await cropCanvasWithMargin(targetCanvas, 24, 300);
     return cropped.blob;
   };
 
@@ -514,6 +586,17 @@ export default function WordAddinApp() {
           <span>BBT</span>
         </button>
         <button
+          onClick={() => setActiveTab('tree')}
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
+            activeTab === 'tree'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <GitFork className="w-3.5 h-3.5" />
+          <span>Sơ đồ</span>
+        </button>
+        <button
           onClick={() => setActiveTab('ai')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'ai'
@@ -570,7 +653,74 @@ export default function WordAddinApp() {
 
       {/* Nội dung chính */}
       <main className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
-        {(activeTab === 'graph' || activeTab === 'bbt') && (
+        {activeTab === 'graph' && (
+          <div className="bg-white rounded-lg border border-slate-200 p-1 grid grid-cols-3 gap-1 shadow-xs">
+            {[
+              { id: 'oxy' as const, label: 'Đồ thị Oxy' },
+              { id: 'inequality' as const, label: 'Miền nghiệm BPT' },
+              { id: 'number_line' as const, label: 'Trục số (L10)' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setGraphSubMode(item.id)}
+                className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
+                  graphSubMode === item.id
+                    ? 'bg-[#0d7377] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'bbt' && (
+          <div className="bg-white rounded-lg border border-slate-200 p-1 grid grid-cols-2 gap-1 shadow-xs">
+            {[
+              { id: 'auto' as const, label: 'BBT Tự động (f(x))' },
+              { id: 'custom' as const, label: 'BBT Tùy biến & Xét dấu' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setBbtSubMode(item.id)}
+                className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
+                  bbtSubMode === item.id
+                    ? 'bg-[#0d7377] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {activeTab === 'tree' && (
+          <div className="bg-white rounded-lg border border-slate-200 p-1 grid grid-cols-2 gap-1 shadow-xs">
+            {[
+              { id: 'prob_tree' as const, label: 'Sơ Đồ Hình Cây' },
+              { id: 'analysis_tree' as const, label: 'Phân Tích Đi Xuống' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTreeSubMode(item.id)}
+                className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
+                  treeSubMode === item.id
+                    ? 'bg-[#0d7377] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {((activeTab === 'graph' && graphSubMode === 'oxy') || (activeTab === 'bbt' && bbtSubMode === 'auto')) && (
           <>
             {/* Ô nhập hàm số + nút Đọc từ Word */}
             <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
@@ -806,6 +956,37 @@ export default function WordAddinApp() {
           </>
         )}
 
+        {((activeTab === 'graph' && graphSubMode !== 'oxy') ||
+          (activeTab === 'bbt' && bbtSubMode === 'custom') ||
+          activeTab === 'tree') && (
+          <div ref={embeddedContainerRef} className="bg-white rounded-lg border border-slate-200 p-2 shadow-xs overflow-x-auto">
+            <Suspense
+              fallback={
+                <div className="py-8 flex items-center justify-center gap-2 text-slate-500 text-[11px]">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0d7377]" />
+                  <span>Đang nạp công cụ...</span>
+                </div>
+              }
+            >
+              {activeTab === 'graph' && graphSubMode === 'inequality' && (
+                <InequalityGraphTool graphFont={fontChoice} />
+              )}
+              {activeTab === 'graph' && graphSubMode === 'number_line' && (
+                <NumberLineTool graphFont={fontChoice} isBold={isBoldLabels} />
+              )}
+              {activeTab === 'bbt' && bbtSubMode === 'custom' && (
+                <TableVariationTool />
+              )}
+              {activeTab === 'tree' && treeSubMode === 'prob_tree' && (
+                <ProbabilityTreeEditor />
+              )}
+              {activeTab === 'tree' && treeSubMode === 'analysis_tree' && (
+                <AnalysisTreeEditor />
+              )}
+            </Suspense>
+          </div>
+        )}
+
         {activeTab === 'ai' && (
           <AiAssistantPanel
             isWordHost={officeStatus.isWordHost}
@@ -883,8 +1064,8 @@ export default function WordAddinApp() {
         )}
       </main>
 
-      {/* Thanh hành động cố định dưới đáy (dùng cho tab Đồ thị, BBT, Chèn ảnh) */}
-      {(activeTab === 'graph' || activeTab === 'bbt' || activeTab === 'more') && (
+      {/* Thanh hành động cố định dưới đáy (dùng cho tab Đồ thị, BBT, Sơ đồ, Chèn ảnh) */}
+      {(activeTab === 'graph' || activeTab === 'bbt' || activeTab === 'tree' || activeTab === 'more') && (
       <footer className="bg-white border-t border-slate-200 p-2.5 space-y-2 shrink-0 shadow-[0_-2px_8px_rgba(0,0,0,0.04)]">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-slate-600">Chiều rộng khi chèn:</span>
