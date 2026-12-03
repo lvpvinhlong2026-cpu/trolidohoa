@@ -44,7 +44,7 @@ import {
   calibrateStyleFromSampleImage,
   fileToDataUrl
 } from '../utils/aiStyleCalibrator';
-import { MATH_FONT_FAMILIES, MathFontChoice, MathStrokeChoice } from '../components/MathFontSelector';
+import MathFontSelector, { MATH_FONT_FAMILIES, MathFontChoice, MathStrokeChoice } from '../components/MathFontSelector';
 import {
   getSelectedTextFromWord,
   initOffice,
@@ -870,126 +870,68 @@ export default function WordAddinApp() {
               )}
             </div>
 
-            {/* Định dạng đồ thị / BBT (giống Ribbon Web App) */}
-            <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFontChoice('times')}
-                  className={`flex-1 py-1 px-2 rounded border text-[11px] font-serif font-bold transition-colors ${
-                    fontChoice === 'times'
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  Times New Roman
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFontChoice('latex')}
-                  className={`flex-1 py-1 px-2 rounded border text-[11px] font-semibold transition-colors ${
-                    fontChoice === 'latex'
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  LaTeX KaTeX
-                </button>
-                <select
-                  value={fontSize}
-                  onChange={(e) => setFontSize(Number(e.target.value))}
-                  className="px-1.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
-                  title="Cỡ chữ"
-                >
-                  {[10, 11, 12, 13, 14, 16, 18].map((sz) => (
-                    <option key={sz} value={sz}>
-                      {sz}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setIsBoldLabels((v) => !v)}
-                  className={`w-7 h-7 rounded border font-bold text-[11px] flex items-center justify-center transition-colors ${
-                    isBoldLabels
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                  title="In đậm nhãn"
-                >
-                  B
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsItalicLabels((v) => !v)}
-                  className={`w-7 h-7 rounded border italic font-serif font-bold text-[11px] flex items-center justify-center transition-colors ${
-                    isItalicLabels
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                  title="In nghiêng biến số"
-                >
-                  I
-                </button>
-                {activeTab === 'graph' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowGrid((v) => !v)}
-                    className={`px-2 h-7 rounded border text-[11px] font-semibold flex items-center gap-1 transition-colors ${
-                      showGrid
-                        ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>Lưới Oxy</span>
-                  </button>
-                )}
-                <select
-                  value={strokeChoice}
-                  onChange={(e) => setStrokeChoice(e.target.value as MathStrokeChoice)}
-                  className="ml-auto px-2 h-7 rounded border border-slate-300 bg-slate-50 text-[11px]"
-                  title="Độ dày nét"
-                >
-                  <option value="thin">Nét mảnh</option>
-                  <option value="standard">Chuẩn SGK</option>
-                  <option value="bold">Nét đậm</option>
-                </select>
-              </div>
-
-              {activeTab === 'graph' && (
-                <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-100">
-                  <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showExtrema}
-                      onChange={(e) => setShowExtrema(e.target.checked)}
-                      className="accent-[#0d7377]"
-                    />
-                    <span>Cực trị</span>
-                  </label>
-                  <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showIntersections}
-                      onChange={(e) => setShowIntersections(e.target.checked)}
-                      className="accent-[#0d7377]"
-                    />
-                    <span>Giao trục</span>
-                  </label>
-                  <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showAsymptotes}
-                      onChange={(e) => setShowAsymptotes(e.target.checked)}
-                      className="accent-[#0d7377]"
-                    />
-                    <span>Tiệm cận</span>
-                  </label>
-                </div>
-              )}
+            {/* Định dạng đồ thị / BBT thống nhất toàn hệ thống */}
+            <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs">
+              <MathFontSelector
+                font={fontChoice}
+                onFontChange={setFontChoice}
+                fontSize={fontSize}
+                onFontSizeChange={setFontSize}
+                isBold={isBoldLabels}
+                onBoldChange={setIsBoldLabels}
+                isItalic={isItalicLabels}
+                onItalicChange={setIsItalicLabels}
+                stroke={strokeChoice}
+                onStrokeChange={setStrokeChoice}
+                extraRow2Left={
+                  activeTab === 'graph' ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowGrid((v) => !v)}
+                      className={`px-2 h-7 rounded border text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                        showGrid
+                          ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>Lưới Oxy</span>
+                    </button>
+                  ) : undefined
+                }
+                extraRow3={
+                  activeTab === 'graph' ? (
+                    <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-slate-100">
+                      <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={showExtrema}
+                          onChange={(e) => setShowExtrema(e.target.checked)}
+                          className="accent-[#0d7377]"
+                        />
+                        <span>Cực trị</span>
+                      </label>
+                      <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={showIntersections}
+                          onChange={(e) => setShowIntersections(e.target.checked)}
+                          className="accent-[#0d7377]"
+                        />
+                        <span>Giao trục</span>
+                      </label>
+                      <label className="flex items-center gap-1 text-[10.5px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={showAsymptotes}
+                          onChange={(e) => setShowAsymptotes(e.target.checked)}
+                          className="accent-[#0d7377]"
+                        />
+                        <span>Tiệm cận</span>
+                      </label>
+                    </div>
+                  ) : undefined
+                }
+              />
             </div>
 
             {/* Vùng xem trước Canvas */}
