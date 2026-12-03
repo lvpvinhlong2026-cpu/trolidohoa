@@ -2,6 +2,7 @@
  * Cầu nối giao tiếp giữa Trợ Lý Đồ Họa Toán Học và Microsoft Word (Office.js)
  * Hỗ trợ chạy thực tế trong Word Taskpane và chế độ xem trước trên trình duyệt.
  */
+import { buildWordParagraphOoxml } from '../utils/latexToOoxml';
 
 declare global {
   interface Window {
@@ -241,7 +242,7 @@ export async function replaceDocumentOrSelectionTextInWord(
 }
 
 export interface InsertAiContentOptions {
-  formulaMode: 'latex' | 'unicode';
+  formulaMode: 'omml' | 'latex' | 'unicode';
   underlineCorrect: boolean;
   autoDrawGraphs: boolean;
   widthCm?: number;
@@ -257,6 +258,7 @@ export async function insertAiContentIntoWord(
   options: InsertAiContentOptions
 ): Promise<{ mode: 'word' | 'clipboard'; message: string; imagesInserted: number }> {
   const {
+    formulaMode,
     underlineCorrect,
     autoDrawGraphs,
     widthCm = 7,
@@ -320,6 +322,23 @@ export async function insertAiContentIntoWord(
         if (/<u>([\s\S]*?)<\/u>/i.test(line)) {
           isCorrectLine = true;
           line = line.replace(/<\/?u>/gi, '');
+        }
+
+        // Nếu chọn chế độ Equation Word (OMML) và dòng có công thức $...$, chèn trực tiếp OOXML
+        if (formulaMode === 'omml') {
+          const ooxml = buildWordParagraphOoxml(line, {
+            underline: isCorrectLine && underlineCorrect,
+          });
+          if (ooxml) {
+            try {
+              const ooxmlRange = cursor.insertOoxml(ooxml, window.Word.InsertLocation.after);
+              cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
+              hasInsertedAny = true;
+              continue;
+            } catch {
+              // Fallback sang insertText nếu Word từ chối OOXML
+            }
+          }
         }
 
         const finalLine = transformText ? transformText(line) : line;

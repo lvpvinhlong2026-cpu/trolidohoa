@@ -53,7 +53,7 @@ export default function AiAssistantPanel({
   const [prompt, setPrompt] = useState<string>(
     'Soạn 3 câu hỏi trắc nghiệm khảo sát hàm số bậc 3 (Toán 12 - Kết nối tri thức)'
   );
-  const [formulaMode, setFormulaMode] = useState<'latex' | 'unicode'>('latex');
+  const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>('omml');
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
 
@@ -459,11 +459,12 @@ export default function AiAssistantPanel({
 
           <select
             value={formulaMode}
-            onChange={(e) => setFormulaMode(e.target.value as 'latex' | 'unicode')}
+            onChange={(e) => setFormulaMode(e.target.value as 'omml' | 'latex' | 'unicode')}
             className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium"
             title="Định dạng công thức"
           >
-            <option value="latex">LaTeX (Alt+\)</option>
+            <option value="omml">Equation Word (Tự động)</option>
+            <option value="latex">LaTeX (MathType Alt+\)</option>
             <option value="unicode">Unicode</option>
           </select>
         </div>
@@ -508,7 +509,11 @@ export default function AiAssistantPanel({
               <span>Kết quả</span>
             </span>
             <span className="text-[10px] text-slate-400">
-              {formulaMode === 'latex' ? 'MathType: Alt+\\' : 'Unicode'}
+              {formulaMode === 'omml'
+                ? 'Equation Word (OMML)'
+                : formulaMode === 'latex'
+                ? 'MathType: Alt+\\'
+                : 'Unicode'}
             </span>
           </div>
 
