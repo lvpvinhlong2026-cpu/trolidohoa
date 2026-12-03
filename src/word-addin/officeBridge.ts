@@ -2,7 +2,10 @@
  * Cầu nối giao tiếp giữa Trợ Lý Đồ Họa Toán Học và Microsoft Word (Office.js)
  * Hỗ trợ chạy thực tế trong Word Taskpane và chế độ xem trước trên trình duyệt.
  */
-import { buildWordParagraphOoxml } from '../utils/latexToOoxml';
+import {
+  buildWordMultiOptionParagraphOoxml,
+  buildWordParagraphOoxml,
+} from '../utils/latexToOoxml';
 
 declare global {
   interface Window {
@@ -250,8 +253,100 @@ export interface InsertAiContentOptions {
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
 }
 
+interface ParsedOptionLine {
+  line: string;
+  isCorrect: boolean;
+}
+
+function parseOptionMarker(rawLine: string): ParsedOptionLine {
+  let line = rawLine;
+  let isCorrect = false;
+  if (/^\s*\*([A-Da-d]\s*[\.\)])/i.test(line)) {
+    isCorrect = true;
+    line = line.replace(/^\s*\*([A-Da-d]\s*[\.\)])/, '$1');
+  } else if (/^\s*([A-Da-d])\*\s*([\.\)])/i.test(line)) {
+    isCorrect = true;
+    line = line.replace(/^\s*([A-Da-d])\*\s*([\.\)])/, '$1$2');
+  }
+  if (/\[ĐÚNG\]/i.test(line)) {
+    isCorrect = true;
+    line = line.replace(/\s*\[ĐÚNG\]/gi, '');
+  }
+  if (/<u>([\s\S]*?)<\/u>/i.test(line)) {
+    isCorrect = true;
+    line = line.replace(/<\/?u>/gi, '');
+  }
+  return { line: line.trim(), isCorrect };
+}
+
 /**
- * Chèn nội dung do AI soạn vào Word, hỗ trợ gạch chân đáp án đúng và tự động vẽ hình minh họa 300 DPI.
+ * Ước lượng độ dài hiển thị thực tế của một phương án (sau khi rút gọn cú pháp LaTeX).
+ */
+function estimateOptionDisplayLength(optionLine: string): number {
+  let s = optionLine
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, num: string, den: string) =>
+      num.length >= den.length ? num : den
+    )
+    .replace(/\\(?:left|right|cdot|times|leq|geq|neq|approx|infty|mathbb|mathrm|text)\b/g, 'x')
+    .replace(/\\[a-zA-Z]+/g, 'x')
+    .replace(/[\${}\^_]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s.length;
+}
+
+function tryConsumeFourMcqOptions(
+  lines: string[],
+  startIndex: number
+): ParsedOptionLine[] | null {
+  const expectedLabels = ['A', 'B', 'C', 'D'];
+  const collected: ParsedOptionLine[] = [];
+  for (let offset = 0; offset < 4; offset++) {
+    const raw = lines[startIndex + offset];
+    if (!raw) return null;
+    const parsed = parseOptionMarker(raw);
+    const m = parsed.line.match(/^([A-D])\.\s+/);
+    if (!m || m[1] !== expectedLabels[offset]) {
+      return null;
+    }
+    collected.push(parsed);
+  }
+  return collected;
+}
+
+/**
+ * Tự động bố trí 4 phương án A, B, C, D thành 1 dòng (4 cột), 2 dòng (2x2) hoặc 4 dòng (1 cột)
+ * tùy theo độ dài phương án dài nhất.
+ */
+function layoutMcqOptions(opts: ParsedOptionLine[]): {
+  rows: ParsedOptionLine[][];
+  tabStopsTwips: number[];
+} {
+  const maxLen = Math.max(...opts.map((o) => estimateOptionDisplayLength(o.line)));
+  if (maxLen <= 18) {
+    return {
+      rows: [opts],
+      tabStopsTwips: [2400, 4800, 7200],
+    };
+  }
+  if (maxLen <= 38) {
+    return {
+      rows: [
+        [opts[0], opts[1]],
+        [opts[2], opts[3]],
+      ],
+      tabStopsTwips: [4600],
+    };
+  }
+  return {
+    rows: opts.map((o) => [o]),
+    tabStopsTwips: [],
+  };
+}
+
+/**
+ * Chèn nội dung do AI soạn vào Word, hỗ trợ gạch chân đáp án đúng, cân chỉnh phương án A/B/C/D (1, 2 hoặc 4 dòng)
+ * và tự động vẽ hình minh họa 300 DPI.
  */
 export async function insertAiContentIntoWord(
   rawContent: string,
@@ -320,23 +415,64 @@ export async function insertAiContentIntoWord(
           continue;
         }
 
+        // Kiểm tra nhóm 4 phương án A., B., C., D. để tự động căn 1 dòng, 2 dòng hoặc 4 dòng
+        const fourOptions = tryConsumeFourMcqOptions(lines, i);
+        if (fourOptions) {
+          const { rows, tabStopsTwips } = layoutMcqOptions(fourOptions);
+          for (const row of rows) {
+            if (formulaMode === 'omml') {
+              try {
+                const ooxml = buildWordMultiOptionParagraphOoxml(
+                  row.map((opt) => ({
+                    text: opt.line,
+                    underlineLabel: opt.isCorrect && underlineCorrect,
+                    boldPrefix: true,
+                  })),
+                  {
+                    indentLeftTwips: 280,
+                    spaceAfterTwips: 40,
+                    tabStopsTwips,
+                  }
+                );
+                const para = hasInsertedAny
+                  ? cursor.insertParagraph('', window.Word.InsertLocation.after)
+                  : cursor.getParagraphs().getFirstOrNullObject();
+                const targetRange = hasInsertedAny
+                  ? para.getRange(window.Word.RangeLocation.whole)
+                  : cursor;
+                const ooxmlRange = targetRange.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+                cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
+                hasInsertedAny = true;
+                continue;
+              } catch {
+                // Fallback sang insertText nếu Word từ chối OOXML
+              }
+            }
+
+            const rowText = row
+              .map((opt) => (transformText ? transformText(opt.line) : opt.line))
+              .join('\t');
+            const para = hasInsertedAny
+              ? cursor.insertParagraph(rowText, window.Word.InsertLocation.after)
+              : (() => {
+                  const r = cursor.insertText(rowText, window.Word.InsertLocation.replace);
+                  return r.paragraphs.getFirst();
+                })();
+            para.alignment = window.Word.Alignment?.left ?? 'Left';
+            para.spaceBefore = 0;
+            para.spaceAfter = 2;
+            para.leftIndent = 14;
+            cursor = para.getRange(window.Word.RangeLocation.end);
+            hasInsertedAny = true;
+          }
+          i += 3;
+          continue;
+        }
+
         // Kiểm tra đánh dấu đáp án đúng (*A., A*., *a), [ĐÚNG], <u>...</u>)
-        let isCorrectLine = false;
-        if (/^\s*\*([A-Da-d]\s*[\.\)])/i.test(line)) {
-          isCorrectLine = true;
-          line = line.replace(/^\s*\*([A-Da-d]\s*[\.\)])/, '$1');
-        } else if (/^\s*([A-Da-d])\*\s*([\.\)])/i.test(line)) {
-          isCorrectLine = true;
-          line = line.replace(/^\s*([A-Da-d])\*\s*([\.\)])/, '$1$2');
-        }
-        if (/\[ĐÚNG\]/i.test(line)) {
-          isCorrectLine = true;
-          line = line.replace(/\s*\[ĐÚNG\]/gi, '');
-        }
-        if (/<u>([\s\S]*?)<\/u>/i.test(line)) {
-          isCorrectLine = true;
-          line = line.replace(/<\/?u>/gi, '');
-        }
+        const parsedLine = parseOptionMarker(line);
+        line = parsedLine.line;
+        const isCorrectLine = parsedLine.isCorrect;
 
         const isQuestionHeader = /^(?:Câu|Bài)\s+\d+[\.:]?/i.test(line);
         const isOptionLine = /^[A-Da-d][\.\)]\s+/.test(line);
@@ -347,7 +483,7 @@ export async function insertAiContentIntoWord(
             const ooxml = buildWordParagraphOoxml(line, {
               underlineLabel: isCorrectLine && underlineCorrect,
               boldPrefix: isQuestionHeader || isOptionLine,
-              indentLeftTwips: isOptionLine ? 320 : 0,
+              indentLeftTwips: isOptionLine ? 280 : 0,
               spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : 0,
               spaceAfterTwips: isOptionLine ? 40 : 60,
             });
@@ -374,10 +510,11 @@ export async function insertAiContentIntoWord(
               return r.paragraphs.getFirst();
             })();
 
+        para.alignment = window.Word.Alignment?.left ?? 'Left';
         para.spaceBefore = isQuestionHeader && hasInsertedAny ? 6 : 0;
         para.spaceAfter = isOptionLine ? 2 : 4;
         if (isOptionLine) {
-          para.leftIndent = 16;
+          para.leftIndent = 14;
         }
         if (isCorrectLine && underlineCorrect) {
           const optMatch = finalLine.match(/^[A-Da-d][\.\)]/);
@@ -405,18 +542,27 @@ export async function insertAiContentIntoWord(
     };
   }
 
-  // Fallback trình duyệt: làm sạch thẻ vẽ & sao chép text
-  const cleanLines = lines
-    .filter((l) => !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l))
-    .map((l) => {
-      let clean = l
-        .replace(/^\s*\*([A-D]\s*[\.\)])/, '$1')
-        .replace(/^\s*([A-D])\*\s*([\.\)])/, '$1$2')
-        .replace(/\s*\[ĐÚNG\]/gi, '')
-        .replace(/<\/?u>/gi, '');
-      return transformText ? transformText(clean) : clean;
-    })
-    .join('\n');
+  // Fallback trình duyệt: làm sạch thẻ vẽ, cân chỉnh A/B/C/D & sao chép text
+  const filteredLines = lines.filter(
+    (l) => !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l)
+  );
+  const formattedClipboardLines: string[] = [];
+  for (let i = 0; i < filteredLines.length; i++) {
+    const fourOptions = tryConsumeFourMcqOptions(filteredLines, i);
+    if (fourOptions) {
+      const { rows } = layoutMcqOptions(fourOptions);
+      for (const row of rows) {
+        formattedClipboardLines.push(
+          row.map((opt) => (transformText ? transformText(opt.line) : opt.line)).join('\t')
+        );
+      }
+      i += 3;
+      continue;
+    }
+    const clean = parseOptionMarker(filteredLines[i]).line;
+    formattedClipboardLines.push(transformText ? transformText(clean) : clean);
+  }
+  const cleanLines = formattedClipboardLines.join('\n');
 
   await navigator.clipboard.writeText(cleanLines);
   return {

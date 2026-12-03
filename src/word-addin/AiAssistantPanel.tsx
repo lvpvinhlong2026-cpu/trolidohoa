@@ -22,7 +22,7 @@ import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge
 const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
 const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
 
-type TaskGroup = 'similar' | 'exam' | 'solve';
+type TaskGroup = 'exam' | 'similar' | 'full_exam';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
 type SimilarLevel = 'same_form' | 'equivalent' | 'harder';
 
@@ -44,7 +44,7 @@ interface AiAssistantPanelProps {
 const TASK_LABELS: Record<TaskGroup, string> = {
   exam: 'Soạn đề & câu hỏi',
   similar: 'Tạo câu hỏi tương tự (Ảnh / Copy)',
-  solve: 'Giải chi tiết & Biện luận',
+  full_exam: 'Tạo cả đề (3 phần - CV mới Bộ GD&ĐT)',
 };
 
 const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
@@ -55,10 +55,61 @@ const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
 };
 
 const DEFAULT_PROMPTS: Record<QuestionTemplate, string> = {
-  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (Toán 12 - Kết nối tri thức)',
-  tf7991: 'Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (Toán 12 - Kết nối tri thức)',
-  short: 'Soạn 3 câu hỏi Trả lời ngắn (Toán 12 - Kết nối tri thức)',
-  essay: 'Soạn 2 bài Tự luận (Toán 12 - Kết nối tri thức)',
+  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (Toán 12 - Kết nối tri thức với cuộc sống)',
+  tf7991: 'Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (Toán 12 - Kết nối tri thức với cuộc sống)',
+  short: 'Soạn 3 câu hỏi Trả lời ngắn (Toán 12 - Kết nối tri thức với cuộc sống)',
+  essay: 'Soạn 2 bài Tự luận (Toán 12 - Kết nối tri thức với cuộc sống)',
+};
+
+const SUBJECT_OPTIONS = [
+  'Toán',
+  'Vật lí',
+  'Hóa học',
+  'Sinh học',
+  'Tin học',
+  'Ngữ văn',
+  'Lịch sử',
+  'Địa lí',
+  'Tiếng Anh',
+  'GDKT & PL',
+  'Công nghệ',
+] as const;
+
+const GRADE_OPTIONS = ['10', '11', '12'] as const;
+
+const buildDefaultPrompt = (
+  tpl: QuestionTemplate,
+  subject: string,
+  grade: string
+): string => {
+  const bookTag = `${subject} ${grade} - Kết nối tri thức với cuộc sống`;
+  switch (tpl) {
+    case 'mc4':
+      return `Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (${bookTag})`;
+    case 'tf7991':
+      return `Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (${bookTag})`;
+    case 'short':
+      return `Soạn 3 câu hỏi Trả lời ngắn (${bookTag})`;
+    case 'essay':
+      return `Soạn 2 bài Tự luận (${bookTag})`;
+  }
+};
+
+const buildFullExamDefaultPrompt = (subject: string, grade: string): string =>
+  `Tạo đề theo cấu trúc mới Bộ GD&ĐT (${subject} ${grade} - Kết nối tri thức với cuộc sống)`;
+
+const isAnyDefaultPrompt = (text: string): boolean => {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (Object.values(DEFAULT_PROMPTS).includes(trimmed)) return true;
+  return (
+    /^Soạn \d+ (?:câu hỏi|bài) .+ \(.+ (?:10|11|12) - Kết nối tri thức(?: với cuộc sống)?\)$/.test(
+      trimmed
+    ) ||
+    /^Tạo đề theo cấu trúc mới Bộ GD&ĐT \(.+ (?:10|11|12) - Kết nối tri thức(?: với cuộc sống)?\)$/.test(
+      trimmed
+    )
+  );
 };
 
 const LEVEL_LABELS: Record<SimilarLevel, string> = {
@@ -75,9 +126,12 @@ export default function AiAssistantPanel({
 }: AiAssistantPanelProps) {
   const [taskGroup, setTaskGroup] = useState<TaskGroup>('exam');
   const [template, setTemplate] = useState<QuestionTemplate>('mc4');
+  const [subject, setSubject] = useState<string>('Toán');
+  const [grade, setGrade] = useState<string>('12');
   const [similarCount, setSimilarCount] = useState<number>(3);
   const [similarLevel, setSimilarLevel] = useState<SimilarLevel>('same_form');
   const [includeSolution, setIncludeSolution] = useState<boolean>(false);
+  const [briefSolution, setBriefSolution] = useState<boolean>(false);
 
   const [prompt, setPrompt] = useState<string>(DEFAULT_PROMPTS.mc4);
   const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
@@ -282,7 +336,21 @@ export default function AiAssistantPanel({
       : '';
 
     let formatInstruction = '';
-    if (taskGroup !== 'solve') {
+    if (taskGroup === 'full_exam') {
+      const mc4CorrectRule = underlineCorrect
+        ? 'Đánh dấu đáp án đúng bằng dấu * ngay trước chữ cái (vd: *A. ...).'
+        : 'Ghi đáp án đúng ở cuối mỗi câu.';
+      const tfCorrectRule = underlineCorrect
+        ? 'Đánh dấu các ý Đúng bằng dấu * ở đầu dòng (vd: *a) ... (Đúng)) và các ý Sai ghi rõ (Sai) ở cuối dòng.'
+        : 'Ghi rõ (Đúng) hoặc (Sai) ở cuối mỗi ý.';
+
+      formatInstruction = [
+        '\n- BẮT BUỘC tạo ĐẦY ĐỦ CẢ ĐỀ gồm đúng 3 phần theo cấu trúc công văn mới nhất của Bộ GD&ĐT (CV 7991 / định dạng đề thi mới GDPT 2018):',
+        `  + PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn. (ĐÚNG 12 câu: Câu 1. đến Câu 12. Mỗi câu gồm 4 phương án A., B., C., D. trên từng dòng. ${mc4CorrectRule})`,
+        `  + PHẦN II. Câu trắc nghiệm đúng sai. (ĐÚNG 4 câu: Câu 1., Câu 2., Câu 3., Câu 4. KHÔNG dùng A/B/C/D. Mỗi câu gồm phần dẫn chung và đúng 4 ý a), b), c), d) mỗi ý 1 dòng. ${tfCorrectRule})`,
+        '  + PHẦN III. Câu trắc nghiệm trả lời ngắn. (ĐÚNG 6 câu: Câu 1. đến Câu 6. KHÔNG tạo các phương án A/B/C/D hay a/b/c/d. Chỉ nêu đề bài và ghi rõ dòng "Đáp số: <giá trị số>" ở cuối mỗi câu.)',
+      ].join('\n');
+    } else {
       if (template === 'mc4') {
         formatInstruction = underlineCorrect
           ? '\n- BẮT BUỘC xuất dạng Trắc nghiệm 4 lựa chọn A., B., C., D. (mỗi phương án 1 dòng). Đánh dấu đáp án đúng bằng dấu * ngay trước chữ cái (vd: *A. ...).'
@@ -300,10 +368,11 @@ export default function AiAssistantPanel({
       }
     }
 
-    const solutionInstruction =
-      includeSolution && template !== 'essay'
-        ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
-        : '';
+    const solutionInstruction = briefSolution
+      ? `\n- BẮT BUỘC kèm theo phần "Lời giải:" NGẮN GỌN, rõ ràng từng bước cơ bản, dùng ngôn ngữ và công thức dễ hiểu để học sinh trung bình đọc là hiểu ngay (không viết dài dòng, không nhảy bước khó).`
+      : includeSolution && (taskGroup === 'full_exam' || template !== 'essay')
+      ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
+      : '';
 
     const taskInstruction =
       taskGroup === 'similar'
@@ -312,17 +381,21 @@ export default function AiAssistantPanel({
             `Mức độ biến đổi: ${LEVEL_LABELS[similarLevel]}.`,
             `Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`,
           ].join(' ')
-        : taskGroup === 'solve'
-        ? `Nhiệm vụ: Giải chi tiết, biện luận rõ ràng từng bước cho bài toán bên dưới.`
+        : taskGroup === 'full_exam'
+        ? `Nhiệm vụ: Tạo một ĐỀ HOÀN CHỈNH gồm 3 phần (Phần I: 12 câu trắc nghiệm 4 lựa chọn; Phần II: 4 câu Đúng/Sai; Phần III: 6 câu Trả lời ngắn) theo cấu trúc công văn mới nhất của Bộ GD&ĐT.`
         : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`;
 
     return [
-      'Bạn là Trợ lý AI chuyên môn Toán học THPT/THCS tại Việt Nam, hiểu sâu mọi công thức toán học từ ảnh chụp hoặc văn bản sao chép.',
+      `Bạn là Trợ lý AI chuyên môn ${subject} THPT tại Việt Nam (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}), hiểu sâu mọi công thức, ký hiệu từ ảnh chụp hoặc văn bản sao chép.`,
       taskInstruction,
       'Quy tắc trình bày:',
+      `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
-      '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, loại hàm số, nội dung cần hỏi), không tự ý đổi sang dạng câu hỏi khác:',
+      '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, loại hàm số, nội dung cần hỏi, mức độ Biết / Hiểu / Vận dụng), không tự ý đổi sang dạng câu hỏi khác:',
+      '  + Mức độ Biết: nhận biết công thức, đọc trực tiếp từ đồ thị/bảng biến thiên, áp dụng công thức cơ bản 1 bước.',
+      '  + Mức độ Hiểu: thông hiểu tính chất, biến đổi trung bình 2-3 bước, liên hệ giữa đồ thị/BBT và tham số đơn giản.',
+      '  + Mức độ Vận dụng: bài toán tổng hợp, chứa tham số hoặc gắn thực tế, cần phân tích và kết hợp nhiều kiến thức.',
       '  + Nếu yêu cầu "hai chia bậc nhất" / "bậc hai chia bậc nhất" / "bậc 2/1" / "hàm 2/1": BẮT BUỘC dùng hàm phân thức bậc 2 trên bậc 1 dạng $y = \\frac{ax^2+bx+c}{dx+e}$ (với $a \\neq 0, d \\neq 0$, tử không chia hết cho mẫu, vd: $\\frac{x^2-2x+2}{x-1}$ hoặc $\\frac{x^2+2x}{x+1}$). TUYỆT ĐỐI KHÔNG dùng hàm bậc 1 trên bậc 1 $\\frac{ax+b}{cx+d}$.',
       '  + Nếu yêu cầu "hỏi phương trình hàm số" / "tìm hàm số" / "nhận dạng đồ thị": Đề bài PHẢI hỏi xác định công thức hàm số từ đồ thị (ví dụ: "Đường cong trong hình bên là đồ thị của hàm số nào dưới đây?"), KHÔNG ghi sẵn công thức tổng quát kiểu $y = \\frac{ax+b}{cx+d}$ rồi hỏi "Mệnh đề nào dưới đây đúng?". Các phương án A, B, C, D phải là 4 phương trình hàm số cụ thể cùng dạng, trong đó đúng 1 đáp án trùng khớp chính xác với biểu thức trong thẻ [VẼ_ĐỒ_THỊ: ...].',
       '- Đảm bảo đáp số chính xác 100%.',
@@ -380,7 +453,7 @@ export default function AiAssistantPanel({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts }],
-              generationConfig: { temperature: 0.3, maxOutputTokens: 4096 },
+              generationConfig: { temperature: 0.3, maxOutputTokens: 8192 },
             }),
           });
           const json = await r.json();
@@ -427,8 +500,9 @@ export default function AiAssistantPanel({
       }
     }
 
+    const timeoutMs = taskGroup === 'full_exam' ? 60000 : 30000;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const res = await fetch('/api/gemini', {
@@ -592,11 +666,21 @@ export default function AiAssistantPanel({
           </div>
         )}
 
-        {/* Nhóm việc & Mẫu */}
-        <div className="grid grid-cols-2 gap-1.5">
+        {/* Nhóm việc, Mẫu, Môn & Lớp (KNTT THPT) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           <select
             value={taskGroup}
-            onChange={(e) => setTaskGroup(e.target.value as TaskGroup)}
+            onChange={(e) => {
+              const nextGroup = e.target.value as TaskGroup;
+              setTaskGroup(nextGroup);
+              if (isAnyDefaultPrompt(prompt)) {
+                setPrompt(
+                  nextGroup === 'full_exam'
+                    ? buildFullExamDefaultPrompt(subject, grade)
+                    : buildDefaultPrompt(template, subject, grade)
+                );
+              }
+            }}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
           >
             {Object.entries(TASK_LABELS).map(([k, label]) => (
@@ -608,13 +692,12 @@ export default function AiAssistantPanel({
 
           <select
             value={template}
-            disabled={taskGroup === 'solve'}
+            disabled={taskGroup === 'full_exam'}
             onChange={(e) => {
               const next = e.target.value as QuestionTemplate;
               setTemplate(next);
-              const isDefault = Object.values(DEFAULT_PROMPTS).includes(prompt.trim());
-              if (isDefault || !prompt.trim()) {
-                setPrompt(DEFAULT_PROMPTS[next]);
+              if (isAnyDefaultPrompt(prompt)) {
+                setPrompt(buildDefaultPrompt(next, subject, grade));
               }
             }}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium disabled:opacity-50"
@@ -622,6 +705,52 @@ export default function AiAssistantPanel({
             {Object.entries(TEMPLATE_LABELS).map(([k, label]) => (
               <option key={k} value={k}>
                 {label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={subject}
+            onChange={(e) => {
+              const nextSubject = e.target.value;
+              setSubject(nextSubject);
+              if (isAnyDefaultPrompt(prompt)) {
+                setPrompt(
+                  taskGroup === 'full_exam'
+                    ? buildFullExamDefaultPrompt(nextSubject, grade)
+                    : buildDefaultPrompt(template, nextSubject, grade)
+                );
+              }
+            }}
+            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+            title="Môn học (Kết nối tri thức với cuộc sống)"
+          >
+            {SUBJECT_OPTIONS.map((subj) => (
+              <option key={subj} value={subj}>
+                Môn: {subj}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={grade}
+            onChange={(e) => {
+              const nextGrade = e.target.value;
+              setGrade(nextGrade);
+              if (isAnyDefaultPrompt(prompt)) {
+                setPrompt(
+                  taskGroup === 'full_exam'
+                    ? buildFullExamDefaultPrompt(subject, nextGrade)
+                    : buildDefaultPrompt(template, subject, nextGrade)
+                );
+              }
+            }}
+            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+            title="Lớp THPT (Kết nối tri thức với cuộc sống)"
+          >
+            {GRADE_OPTIONS.map((g) => (
+              <option key={g} value={g}>
+                Lớp {g} (KNTT)
               </option>
             ))}
           </select>
@@ -724,10 +853,57 @@ export default function AiAssistantPanel({
                 handleGenerate();
               }
             }}
-            rows={3}
+            rows={4}
             className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
-            placeholder="Dán câu hỏi copy từ Word/PDF hoặc Ctrl+V ảnh chụp đề vào đây..."
+            placeholder="Ví dụ: Soạn 3 câu | Chủ đề: Hàm số bậc 2 chia bậc 1 | Hỏi về: Phương trình hàm số từ đồ thị | Mức độ: Hiểu (Ctrl+V ảnh hoặc Ctrl+Enter gửi)"
           />
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 rounded bg-slate-50 border border-slate-200/80 px-2 py-1 text-[10px] text-slate-600">
+            <span className="leading-snug">
+              <b className="text-slate-700">Gợi ý:</b> Số câu • Nội dung/Chủ đề • Hỏi về gì • Mức độ
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {(['Biết', 'Hiểu', 'Vận dụng'] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => {
+                    if (/\[Biết \/ Hiểu \/ Vận dụng\]/i.test(prompt)) {
+                      setPrompt(prompt.replace(/\[Biết \/ Hiểu \/ Vận dụng\]/i, lvl));
+                    } else if (/Mức độ\s*:/i.test(prompt)) {
+                      setPrompt(prompt.replace(/(Mức độ\s*:\s*)([^\n]*)/i, `$1${lvl}`));
+                    } else {
+                      setPrompt((prev) =>
+                        prev.trim() ? `${prev.trim()}\n- Mức độ: ${lvl}` : `- Mức độ: ${lvl}`
+                      );
+                    }
+                  }}
+                  className="px-1.5 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0d7377] font-semibold transition-colors"
+                  title={`Chèn mức độ ${lvl} vào yêu cầu`}
+                >
+                  {lvl}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const bookTag = `${subject} ${grade} - Kết nối tri thức với cuộc sống`;
+                  if (taskGroup === 'full_exam') {
+                    setPrompt(
+                      `Tạo cả đề (${bookTag})\n- Nội dung / Chủ đề: [VD: Chương I - Khảo sát hàm số]\n- Hỏi về: [VD: Nhận dạng đồ thị, cực trị, tiệm cận, bài toán thực tế]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
+                    );
+                  } else {
+                    setPrompt(
+                      `Soạn [3] câu ${TEMPLATE_LABELS[template].toLowerCase()} (${bookTag})\n- Nội dung / Chủ đề: [VD: Hàm số bậc hai chia bậc nhất]\n- Hỏi về: [VD: Phương trình hàm số từ đồ thị]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
+                    );
+                  }
+                }}
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold transition-colors"
+                title="Điền nhanh khung mẫu 4 ý vào ô nhập"
+              >
+                Điền mẫu
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Tùy chọn chèn gọn trên 1 hàng */}
@@ -750,6 +926,19 @@ export default function AiAssistantPanel({
               className="accent-[#0d7377]"
             />
             <span>Tự vẽ hình</span>
+          </label>
+
+          <label
+            className="flex items-center gap-1 cursor-pointer"
+            title="AI sinh lời giải ngắn gọn, từng bước cơ bản cho học sinh trung bình dễ hiểu"
+          >
+            <input
+              type="checkbox"
+              checked={briefSolution}
+              onChange={(e) => setBriefSolution(e.target.checked)}
+              className="accent-[#0d7377]"
+            />
+            <span>Giải ngắn gọn</span>
           </label>
 
           <select

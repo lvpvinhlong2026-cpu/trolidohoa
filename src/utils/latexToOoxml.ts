@@ -1,4 +1,4 @@
-import katex from 'katex';
+﻿import katex from 'katex';
 import { mml2omml } from 'mathml2omml';
 
 function escapeXml(str: string): string {
@@ -45,24 +45,23 @@ export interface WordParagraphOoxmlOptions {
   spaceAfterTwips?: number;
   /** Khoảng cách trên đoạn (twips) */
   spaceBeforeTwips?: number;
+  /** Các điểm dừng Tab (twips) để căn cột đáp án A, B, C, D */
+  tabStopsTwips?: number[];
 }
 
-/**
- * Tạo gói OOXML (Flat OPC) cho một đoạn văn Word (<w:p>), hỗ trợ trộn văn bản thường + công thức OMML ($...$),
- * in đậm "Câu X.", thụt lề và gạch chân gọn nhãn đáp án đúng.
- */
-export function buildWordParagraphOoxml(
-  line: string,
-  options: WordParagraphOoxmlOptions = {}
-): string {
-  const {
-    underlineLabel = false,
-    boldPrefix = false,
-    indentLeftTwips = 0,
-    spaceAfterTwips = 60,
-    spaceBeforeTwips = 0,
-  } = options;
+export interface WordMultiOptionItem {
+  text: string;
+  underlineLabel?: boolean;
+  boldPrefix?: boolean;
+}
 
+const BASE_RPR = '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr>';
+
+function buildOoxmlRunsForSegment(
+  line: string,
+  underlineLabel = false,
+  boldPrefix = false
+): string[] {
   const runs: string[] = [];
 
   // Tách tiền tố "Câu 1." hoặc nhãn "A." / "a)" nếu có để định dạng đẹp
@@ -76,13 +75,12 @@ export function buildWordParagraphOoxml(
     if (underlineLabel) rPrParts.push('<w:u w:val="single"/>');
     runs.push(`<w:r><w:rPr>${rPrParts.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(prefixText)}</w:t></w:r>`);
     if (spaceText) {
-      runs.push(`<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${escapeXml(spaceText)}</w:t></w:r>`);
+      runs.push(`<w:r>${BASE_RPR}<w:t xml:space="preserve">${escapeXml(spaceText)}</w:t></w:r>`);
     }
     rest = rest.slice(prefixMatch[0].length);
   }
 
   const parts = rest.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
-  const baseRPr = '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr>';
 
   for (const part of parts) {
     if (!part) continue;
@@ -99,18 +97,37 @@ export function buildWordParagraphOoxml(
       }
     }
 
-    runs.push(`<w:r>${baseRPr}<w:t xml:space="preserve">${escapeXml(part)}</w:t></w:r>`);
+    runs.push(`<w:r>${BASE_RPR}<w:t xml:space="preserve">${escapeXml(part)}</w:t></w:r>`);
   }
 
-  const pPrParts: string[] = [];
+  return runs;
+}
+
+function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string {
+  const {
+    indentLeftTwips = 0,
+    spaceAfterTwips = 60,
+    spaceBeforeTwips = 0,
+    tabStopsTwips = [],
+  } = options;
+
+  const pPrParts: string[] = ['<w:jc w:val="left"/>'];
+  if (tabStopsTwips.length > 0) {
+    const tabsXml = tabStopsTwips
+      .map((pos) => `<w:tab w:val="left" w:pos="${pos}"/>`)
+      .join('');
+    pPrParts.push(`<w:tabs>${tabsXml}</w:tabs>`);
+  }
   if (spaceBeforeTwips > 0 || spaceAfterTwips > 0) {
     pPrParts.push(`<w:spacing w:before="${spaceBeforeTwips}" w:after="${spaceAfterTwips}" w:line="276" w:lineRule="auto"/>`);
   }
   if (indentLeftTwips > 0) {
     pPrParts.push(`<w:ind w:left="${indentLeftTwips}"/>`);
   }
-  const pPr = pPrParts.length > 0 ? `<w:pPr>${pPrParts.join('')}</w:pPr>` : '';
+  return `<w:pPr>${pPrParts.join('')}</w:pPr>`;
+}
 
+function wrapParagraphOoxml(pPr: string, runsXml: string): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
   <pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
@@ -122,12 +139,50 @@ export function buildWordParagraphOoxml(
   </pkg:part>
   <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
     <pkg:xmlData>
-      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:document xmlns:w="http://schemas.microsoft.com/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
         <w:body>
-          <w:p>${pPr}${runs.join('')}</w:p>
+          <w:p>${pPr}${runsXml}</w:p>
         </w:body>
       </w:document>
     </pkg:xmlData>
   </pkg:part>
 </pkg:package>`;
+}
+
+/**
+ * Tạo gói OOXML (Flat OPC) cho một đoạn văn Word (<w:p>), hỗ trợ trộn văn bản thường + công thức OMML ($...$),
+ * in đậm "Câu X.", thụt lề và gạch chân gọn nhãn đáp án đúng.
+ */
+export function buildWordParagraphOoxml(
+  line: string,
+  options: WordParagraphOoxmlOptions = {}
+): string {
+  const { underlineLabel = false, boldPrefix = false } = options;
+  const runs = buildOoxmlRunsForSegment(line, underlineLabel, boldPrefix);
+  const pPr = buildParagraphPropertiesXml(options);
+  return wrapParagraphOoxml(pPr, runs.join(''));
+}
+
+/**
+ * Tạo gói OOXML cho một dòng chứa nhiều phương án (2 cột hoặc 4 cột) căn thẳng hàng bằng Tab stops.
+ */
+export function buildWordMultiOptionParagraphOoxml(
+  items: WordMultiOptionItem[],
+  options: WordParagraphOoxmlOptions = {}
+): string {
+  const allRuns: string[] = [];
+  items.forEach((item, idx) => {
+    if (idx > 0) {
+      allRuns.push('<w:r><w:tab/></w:r>');
+    }
+    allRuns.push(
+      ...buildOoxmlRunsForSegment(
+        item.text,
+        Boolean(item.underlineLabel),
+        item.boldPrefix ?? true
+      )
+    );
+  });
+  const pPr = buildParagraphPropertiesXml(options);
+  return wrapParagraphOoxml(pPr, allRuns.join(''));
 }
