@@ -12,6 +12,7 @@ export type RibbonTabId =
   | 'trig_angle'
   | 'stats_prob'
   | 'space_3d'
+  | 'ai_exam'
   | 'format'; // Contextual Tab
 
 export type GraphicCategory =

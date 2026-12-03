@@ -63,6 +63,7 @@ const ProbabilityTreeEditor = lazy(() => import('./components/ProbabilityTreeEdi
 const AnalysisTreeEditor = lazy(() => import('./components/AnalysisTreeEditor'));
 const Geogebra3DTool = lazy(() => import('./components/Geogebra3DTool'));
 const SimulationGenerator = lazy(() => import('./components/SimulationGenerator'));
+const AiExamWorkspaceTab = lazy(() => import('./components/AiExamWorkspaceTab'));
 const UserGuide = lazy(() => import('./components/UserGuide'));
 
 export type TabId = 'home' | 'bbt_graph' | 'bbt' | 'geometry' | 'trig_angle' | 'statistics' | 'probability_tree' | 'geogebra' | 'simulation' | 'guide' | 'gsp' | 'quick3d';
@@ -529,6 +530,13 @@ export default function App() {
                       model={localStorage.getItem('gemini_model') || 'gemini-2.5-flash'}
                     />
                   )}
+                </div>
+              )}
+
+              {/* 3.6.5 TAB TRỢ LÝ AI & ĐỀ THI */}
+              {visitedTabs.has('ai_exam') && (
+                <div className={activeTab === 'ai_exam' ? 'block animate-fade-in' : 'hidden'}>
+                  <AiExamWorkspaceTab />
                 </div>
               )}
 
