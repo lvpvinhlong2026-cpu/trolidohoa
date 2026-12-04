@@ -129,7 +129,7 @@ export async function extractLessonFromFile(
           id: `image_${idx}`,
           tag: `[HÌNH_${idx}]`,
           dataUrl: img.dataUrl,
-          label: `Hình ${idx} (PDF trang ${img.pageIndex})`,
+          label: `Hình ${idx} (PDF trang ${img.pageNumber})`,
         });
       }
     } catch {
@@ -175,10 +175,11 @@ export async function extractLessonFromFile(
     const buffer = await file.arrayBuffer();
     const images: ExtractedLessonImage[] = [];
 
-    const result = await mammoth.convertToHtml(
+    const mammothAny = mammoth as any;
+    const result = await mammothAny.convertToHtml(
       { arrayBuffer: buffer },
       {
-        convertImage: mammoth.images.imgElement(async (image: any) => {
+        convertImage: mammothAny.images.imgElement(async (image: any) => {
           const base64 = await image.read('base64');
           const contentType = image.contentType || 'image/png';
           const dataUrl = `data:${contentType};base64,${base64}`;
