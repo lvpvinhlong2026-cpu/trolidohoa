@@ -251,6 +251,7 @@ export interface InsertAiContentOptions {
   widthCm?: number;
   transformText?: (text: string) => string;
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
+  uploadedImages?: { id: string; dataUrl: string }[];
 }
 
 interface ParsedOptionLine {
@@ -359,7 +360,12 @@ export async function insertAiContentIntoWord(
     widthCm = 7,
     transformText,
     renderVisualBlob,
+    uploadedImages = [],
   } = options;
+
+  const uploadedImageMap = new Map<string, string>(
+    uploadedImages.map((img) => [img.id.toLowerCase(), img.dataUrl])
+  );
 
   // Tách các phương án bị dính trên cùng 1 dòng (vd: "đúng hay sai?a) ..." hoặc "... (Đúng)b) ...")
   const preprocessed = rawContent
@@ -383,6 +389,34 @@ export async function insertAiContentIntoWord(
       for (let i = 0; i < lines.length; i++) {
         let line = lines[i];
         if (!line.trim()) continue;
+
+        // Kiểm tra thẻ chèn hình ảnh trích xuất từ tệp bài học: [HÌNH_1], [HÌNH 2], [IMAGE_1]
+        const uploadedImgMatch = line.match(/^\s*\[(?:HÌNH|HINH|IMAGE)[_\s]+(\d+)\]\s*$/i);
+        if (uploadedImgMatch) {
+          const key = `image_${uploadedImgMatch[1]}`;
+          const dataUrl = uploadedImageMap.get(key);
+          if (dataUrl) {
+            try {
+              const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+              const imgPara = cursor.insertParagraph('', window.Word.InsertLocation.after);
+              imgPara.alignment = window.Word.Alignment?.centered ?? 'Centered';
+              imgPara.spaceBefore = 4;
+              imgPara.spaceAfter = 6;
+              const imgRange = imgPara.getRange(window.Word.RangeLocation.start);
+              const pic = imgRange.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.start);
+              if (widthCm > 0) {
+                pic.lockAspectRatio = true;
+                pic.width = Math.round(widthCm * 28.3465);
+              }
+              cursor = imgPara.getRange(window.Word.RangeLocation.end);
+              hasInsertedAny = true;
+              imagesInserted += 1;
+            } catch {
+              // Bỏ qua lỗi chèn ảnh để không làm mất nội dung sau
+            }
+          }
+          continue;
+        }
 
         // Kiểm tra thẻ tự động vẽ đồ thị / bảng biến thiên: [VẼ_ĐỒ_THỊ: x^3 - 3x + 2] hoặc [VẼ_BBT: ...]
         const visualMatch = line.match(/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i);
@@ -544,7 +578,9 @@ export async function insertAiContentIntoWord(
 
   // Fallback trình duyệt: làm sạch thẻ vẽ, cân chỉnh A/B/C/D & sao chép text
   const filteredLines = lines.filter(
-    (l) => !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l)
+    (l) =>
+      !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l) &&
+      !/^\s*\[(?:HÌNH|HINH|IMAGE)[_\s]+\d+\]\s*$/i.test(l)
   );
   const formattedClipboardLines: string[] = [];
   for (let i = 0; i < filteredLines.length; i++) {

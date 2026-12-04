@@ -27,7 +27,7 @@ export default function AiExamWorkspaceTab() {
           <span>Trợ lý AI Soạn đề & Giải Toán</span>
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Soạn câu hỏi Toán mới, tạo câu hỏi tương tự từ ảnh chụp hoặc văn bản sao chép, hiểu công thức toán học và tự động vẽ hình 300 DPI.
+          Soạn câu hỏi, tạo cả đề 3 phần (CV mới Bộ GD&amp;ĐT), tạo câu hỏi tương tự và tạo Phiếu học tập từ ảnh, PDF, Word (.doc/.docx) theo SGK Kết nối tri thức với cuộc sống, tự động vẽ hình 300 DPI.
         </p>
       </div>
 

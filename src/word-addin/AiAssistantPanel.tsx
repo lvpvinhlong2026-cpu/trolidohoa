@@ -14,15 +14,22 @@ import {
   ClipboardPaste,
   Download,
   Image as ImageIcon,
+  Eye,
+  Code2,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
 import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
+import {
+  extractLessonFromFile,
+  ExtractedLessonImage,
+} from '../utils/lessonFileExtractor';
+import MathJaxRenderer from '../components/MathJaxRenderer';
 import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge';
 
 const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
 const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
 
-type TaskGroup = 'exam' | 'similar' | 'full_exam';
+type TaskGroup = 'exam' | 'similar' | 'full_exam' | 'worksheet';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
 type SimilarLevel = 'same_form' | 'equivalent' | 'harder';
 
@@ -45,6 +52,7 @@ const TASK_LABELS: Record<TaskGroup, string> = {
   exam: 'Soạn đề & câu hỏi',
   similar: 'Tạo câu hỏi tương tự (Ảnh / Copy)',
   full_exam: 'Tạo cả đề (3 phần - CV mới Bộ GD&ĐT)',
+  worksheet: 'Tạo Phiếu học tập (Ảnh / PDF / Word)',
 };
 
 const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
@@ -52,13 +60,6 @@ const TEMPLATE_LABELS: Record<QuestionTemplate, string> = {
   tf7991: 'Đúng / Sai (7991)',
   short: 'Trả lời ngắn',
   essay: 'Tự luận',
-};
-
-const DEFAULT_PROMPTS: Record<QuestionTemplate, string> = {
-  mc4: 'Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (Toán 12 - Kết nối tri thức với cuộc sống)',
-  tf7991: 'Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (Toán 12 - Kết nối tri thức với cuộc sống)',
-  short: 'Soạn 3 câu hỏi Trả lời ngắn (Toán 12 - Kết nối tri thức với cuộc sống)',
-  essay: 'Soạn 2 bài Tự luận (Toán 12 - Kết nối tri thức với cuộc sống)',
 };
 
 const SUBJECT_OPTIONS = [
@@ -76,41 +77,6 @@ const SUBJECT_OPTIONS = [
 ] as const;
 
 const GRADE_OPTIONS = ['10', '11', '12'] as const;
-
-const buildDefaultPrompt = (
-  tpl: QuestionTemplate,
-  subject: string,
-  grade: string
-): string => {
-  const bookTag = `${subject} ${grade} - Kết nối tri thức với cuộc sống`;
-  switch (tpl) {
-    case 'mc4':
-      return `Soạn 3 câu hỏi trắc nghiệm 4 lựa chọn (${bookTag})`;
-    case 'tf7991':
-      return `Soạn 2 câu hỏi Đúng / Sai, mỗi câu 4 ý a, b, c, d (${bookTag})`;
-    case 'short':
-      return `Soạn 3 câu hỏi Trả lời ngắn (${bookTag})`;
-    case 'essay':
-      return `Soạn 2 bài Tự luận (${bookTag})`;
-  }
-};
-
-const buildFullExamDefaultPrompt = (subject: string, grade: string): string =>
-  `Tạo đề theo cấu trúc mới Bộ GD&ĐT (${subject} ${grade} - Kết nối tri thức với cuộc sống)`;
-
-const isAnyDefaultPrompt = (text: string): boolean => {
-  const trimmed = text.trim();
-  if (!trimmed) return true;
-  if (Object.values(DEFAULT_PROMPTS).includes(trimmed)) return true;
-  return (
-    /^Soạn \d+ (?:câu hỏi|bài) .+ \(.+ (?:10|11|12) - Kết nối tri thức(?: với cuộc sống)?\)$/.test(
-      trimmed
-    ) ||
-    /^Tạo đề theo cấu trúc mới Bộ GD&ĐT \(.+ (?:10|11|12) - Kết nối tri thức(?: với cuộc sống)?\)$/.test(
-      trimmed
-    )
-  );
-};
 
 const LEVEL_LABELS: Record<SimilarLevel, string> = {
   same_form: 'Giữ nguyên dạng (đổi số)',
@@ -133,7 +99,7 @@ export default function AiAssistantPanel({
   const [includeSolution, setIncludeSolution] = useState<boolean>(false);
   const [briefSolution, setBriefSolution] = useState<boolean>(false);
 
-  const [prompt, setPrompt] = useState<string>(DEFAULT_PROMPTS.mc4);
+  const [prompt, setPrompt] = useState<string>('');
   const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
     isWordHost ? 'omml' : 'latex'
   );
@@ -143,6 +109,9 @@ export default function AiAssistantPanel({
   const [refImageDataUrl, setRefImageDataUrl] = useState<string | null>(null);
   const [refText, setRefText] = useState<string>('');
   const [refFileName, setRefFileName] = useState<string>('');
+  const [extractedImages, setExtractedImages] = useState<ExtractedLessonImage[]>([]);
+  const [isExtractingFile, setIsExtractingFile] = useState<boolean>(false);
+  const [resultViewMode, setResultViewMode] = useState<'preview' | 'raw'>('preview');
 
   const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
   const [apiKeysText, setApiKeysText] = useState<string>(() => {
@@ -252,29 +221,54 @@ export default function AiAssistantPanel({
   };
 
   const loadImageFile = (file: File, label?: string) => {
-    setRefFileName(label || file.name || 'Ảnh câu hỏi');
+    const displayName = label || file.name || 'Ảnh câu hỏi';
+    setRefFileName(displayName);
     const reader = new FileReader();
     reader.onload = () => {
-      setRefImageDataUrl(typeof reader.result === 'string' ? reader.result : null);
+      const dataUrl = typeof reader.result === 'string' ? reader.result : null;
+      setRefImageDataUrl(dataUrl);
       setRefText('');
+      setExtractedImages(
+        dataUrl
+          ? [{ id: 'image_1', tag: '[HÌNH_1]', dataUrl, label: displayName }]
+          : []
+      );
     };
     reader.readAsDataURL(file);
   };
 
-  const handleUploadReference = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadReference = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
-    if (file.type.startsWith('image/')) {
-      loadImageFile(file);
-    } else {
-      setRefFileName(file.name);
-      const reader = new FileReader();
-      reader.onload = () => {
-        setRefText(typeof reader.result === 'string' ? reader.result.slice(0, 8000) : '');
-        setRefImageDataUrl(null);
-      };
-      reader.readAsText(file);
+    setIsExtractingFile(true);
+    setRefFileName(file.name);
+    try {
+      const extracted = await extractLessonFromFile(file);
+      setRefText(extracted.text);
+      setExtractedImages(extracted.images);
+      setRefImageDataUrl(extracted.images[0]?.dataUrl ?? null);
+
+      const summaryParts: string[] = [];
+      if (extracted.text) summaryParts.push(`${extracted.text.length} ký tự`);
+      if (extracted.images.length > 0) {
+        summaryParts.push(`${extracted.images.length} hình ảnh`);
+      }
+      if (extracted.notice) {
+        onToast(extracted.notice, 'info');
+      } else if (summaryParts.length > 0) {
+        onToast(`Đã đọc ${file.name} (${summaryParts.join(', ')}).`, 'success');
+      } else {
+        onToast(`Đã tải tệp ${file.name}.`, 'info');
+      }
+    } catch (err: any) {
+      onToast(
+        err?.message || `Không thể đọc tệp ${file.name}. Hãy thử PDF, .docx hoặc ảnh.`,
+        'error'
+      );
+    } finally {
+      setIsExtractingFile(false);
     }
   };
 
@@ -368,9 +362,28 @@ export default function AiAssistantPanel({
       }
     }
 
+    if (taskGroup === 'worksheet') {
+      const uploadedImageTags =
+        extractedImages.length > 0
+          ? extractedImages.map((img) => `${img.tag} (${img.label})`).join(', ')
+          : '';
+      formatInstruction = [
+        '\n- BẮT BUỘC thiết kế PHIẾU HỌC TẬP theo phương pháp dạy học tích cực mới nhất, phù hợp Chương trình GDPT 2018, dành cho HỌC SINH TỪ TRUNG BÌNH YẾU TRỞ LÊN đều có thể tự đọc, làm theo và hoàn thành được:',
+        '  + Ngôn ngữ thân thiện, chia nhỏ các bước tư duy, có chỗ trống `...` để học sinh điền trực tiếp khi cần.',
+        '  + Cấu trúc BẮT BUỘC gồm đúng 2 phần rõ ràng:',
+        '    * **PHẦN I. KIẾN THỨC TRỌNG TÂM**: Tóm tắt ngắn gọn, cô đọng, trực quan các định nghĩa, công thức, tính chất cốt lõi của bài học (có thể kết hợp điền khuyết `...` hoặc bảng tóm tắt ngắn để học sinh trung bình yếu dễ nắm bắt).',
+        '    * **PHẦN II. CÁC VÍ DỤ MINH HỌA**: Gồm 3 đến 4 ví dụ tiêu biểu từ cơ bản (Biết, Hiểu) đến vận dụng nhẹ; mỗi ví dụ trình bày đề bài rõ ràng kèm phần **Hướng dẫn từng bước:** (hoặc **Gợi ý điền:**) đơn giản, tường minh để học sinh trung bình yếu tự hoàn thành được.',
+        uploadedImageTags
+          ? `  + TẬN DỤNG HÌNH ẢNH TỪ BÀI HỌC ĐÃ TẢI LÊN: Hiện có các hình trích xuất: ${uploadedImageTags}. Nếu phù hợp để minh họa kiến thức hoặc ví dụ trong phiếu, hãy chèn đúng thẻ ${extractedImages.map((img) => img.tag).join(' hoặc ')} trên một dòng riêng ngay tại vị trí cần hiển thị.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
     const solutionInstruction = briefSolution
       ? `\n- BẮT BUỘC kèm theo phần "Lời giải:" NGẮN GỌN, rõ ràng từng bước cơ bản, dùng ngôn ngữ và công thức dễ hiểu để học sinh trung bình đọc là hiểu ngay (không viết dài dòng, không nhảy bước khó).`
-      : includeSolution && (taskGroup === 'full_exam' || template !== 'essay')
+      : includeSolution && (taskGroup === 'full_exam' || template !== 'essay') && taskGroup !== 'worksheet'
       ? `\n- Kèm theo phần "Lời giải:" ngắn gọn, chính xác sau mỗi câu.`
       : '';
 
@@ -383,6 +396,8 @@ export default function AiAssistantPanel({
           ].join(' ')
         : taskGroup === 'full_exam'
         ? `Nhiệm vụ: Tạo một ĐỀ HOÀN CHỈNH gồm 3 phần (Phần I: 12 câu trắc nghiệm 4 lựa chọn; Phần II: 4 câu Đúng/Sai; Phần III: 6 câu Trả lời ngắn) theo cấu trúc công văn mới nhất của Bộ GD&ĐT.`
+        : taskGroup === 'worksheet'
+        ? `Nhiệm vụ: Từ nội dung bài học đính kèm (văn bản/hình ảnh), hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh gồm 2 phần (Phần I: Kiến thức trọng tâm; Phần II: Các ví dụ minh họa) cho học sinh từ trung bình yếu trở lên theo chương trình GDPT 2018.`
         : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`;
 
     return [
@@ -419,10 +434,16 @@ export default function AiAssistantPanel({
     }
 
     const parts: any[] = [{ text: fullPrompt }];
-    if (refImageDataUrl) {
-      const match = refImageDataUrl.match(/^data:([^;]+);base64,/);
+    const imagesForAi =
+      extractedImages.length > 0
+        ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
+        : refImageDataUrl
+        ? [refImageDataUrl]
+        : [];
+    for (const imgUrl of imagesForAi) {
+      const match = imgUrl.match(/^data:([^;]+);base64,/);
       const mimeType = match ? match[1] : 'image/jpeg';
-      const data = refImageDataUrl.includes(',') ? refImageDataUrl.split(',')[1] : refImageDataUrl;
+      const data = imgUrl.includes(',') ? imgUrl.split(',')[1] : imgUrl;
       parts.push({ inlineData: { mimeType, data } });
     }
 
@@ -500,7 +521,8 @@ export default function AiAssistantPanel({
       }
     }
 
-    const timeoutMs = taskGroup === 'full_exam' ? 60000 : 30000;
+    const timeoutMs =
+      taskGroup === 'full_exam' || taskGroup === 'worksheet' ? 60000 : 30000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -569,6 +591,10 @@ export default function AiAssistantPanel({
             const asset = await renderAiVisualAsset(kind, expr);
             return asset?.blob ?? null;
           }),
+        uploadedImages: extractedImages.map((img) => ({
+          id: img.id,
+          dataUrl: img.dataUrl,
+        })),
       });
       onToast(res.message, res.mode === 'word' ? 'success' : 'info');
     } catch (err: any) {
@@ -634,9 +660,18 @@ export default function AiAssistantPanel({
             </button>
 
             <label className="px-2 py-1 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 cursor-pointer flex items-center gap-1">
-              <Upload className="w-3 h-3" />
-              <span>Chọn ảnh</span>
-              <input type="file" accept="image/*,.txt,.md" onChange={handleUploadReference} className="hidden" />
+              {isExtractingFile ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Upload className="w-3 h-3" />
+              )}
+              <span>{isExtractingFile ? 'Đang đọc...' : 'Tải bài học'}</span>
+              <input
+                type="file"
+                accept="image/*,.pdf,.doc,.docx,.txt,.md"
+                onChange={handleUploadReference}
+                className="hidden"
+              />
             </label>
           </div>
         </div>
@@ -670,17 +705,7 @@ export default function AiAssistantPanel({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           <select
             value={taskGroup}
-            onChange={(e) => {
-              const nextGroup = e.target.value as TaskGroup;
-              setTaskGroup(nextGroup);
-              if (isAnyDefaultPrompt(prompt)) {
-                setPrompt(
-                  nextGroup === 'full_exam'
-                    ? buildFullExamDefaultPrompt(subject, grade)
-                    : buildDefaultPrompt(template, subject, grade)
-                );
-              }
-            }}
+            onChange={(e) => setTaskGroup(e.target.value as TaskGroup)}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
           >
             {Object.entries(TASK_LABELS).map(([k, label]) => (
@@ -692,14 +717,8 @@ export default function AiAssistantPanel({
 
           <select
             value={template}
-            disabled={taskGroup === 'full_exam'}
-            onChange={(e) => {
-              const next = e.target.value as QuestionTemplate;
-              setTemplate(next);
-              if (isAnyDefaultPrompt(prompt)) {
-                setPrompt(buildDefaultPrompt(next, subject, grade));
-              }
-            }}
+            disabled={taskGroup === 'full_exam' || taskGroup === 'worksheet'}
+            onChange={(e) => setTemplate(e.target.value as QuestionTemplate)}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium disabled:opacity-50"
           >
             {Object.entries(TEMPLATE_LABELS).map(([k, label]) => (
@@ -711,17 +730,7 @@ export default function AiAssistantPanel({
 
           <select
             value={subject}
-            onChange={(e) => {
-              const nextSubject = e.target.value;
-              setSubject(nextSubject);
-              if (isAnyDefaultPrompt(prompt)) {
-                setPrompt(
-                  taskGroup === 'full_exam'
-                    ? buildFullExamDefaultPrompt(nextSubject, grade)
-                    : buildDefaultPrompt(template, nextSubject, grade)
-                );
-              }
-            }}
+            onChange={(e) => setSubject(e.target.value)}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
             title="Môn học (Kết nối tri thức với cuộc sống)"
           >
@@ -734,17 +743,7 @@ export default function AiAssistantPanel({
 
           <select
             value={grade}
-            onChange={(e) => {
-              const nextGrade = e.target.value;
-              setGrade(nextGrade);
-              if (isAnyDefaultPrompt(prompt)) {
-                setPrompt(
-                  taskGroup === 'full_exam'
-                    ? buildFullExamDefaultPrompt(subject, nextGrade)
-                    : buildDefaultPrompt(template, subject, nextGrade)
-                );
-              }
-            }}
+            onChange={(e) => setGrade(e.target.value)}
             className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
             title="Lớp THPT (Kết nối tri thức với cuộc sống)"
           >
@@ -799,30 +798,48 @@ export default function AiAssistantPanel({
           </div>
         )}
 
-        {/* Xem trước ảnh câu hỏi mẫu nếu có */}
-        {(refImageDataUrl || refFileName) && (
-          <div className="relative p-1.5 rounded border border-slate-200 bg-slate-50 flex items-center gap-2">
-            {refImageDataUrl ? (
-              <img
-                src={refImageDataUrl}
-                alt="Ảnh câu hỏi mẫu"
-                className="max-h-24 rounded border border-slate-200 bg-white object-contain"
-              />
-            ) : (
-              <span className="text-[10.5px] text-slate-600 truncate">{refFileName}</span>
+        {/* Xem trước tệp / hình ảnh bài học đã tải lên */}
+        {(refImageDataUrl || refFileName || extractedImages.length > 0) && (
+          <div className="p-1.5 rounded border border-slate-200 bg-slate-50 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 text-[10.5px] text-slate-700 truncate">
+                <b className="text-[#0d7377]">{refFileName || 'Tệp đính kèm'}</b>
+                {refText ? ` • ${refText.length} ký tự` : ''}
+                {extractedImages.length > 0 ? ` • ${extractedImages.length} hình` : ''}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRefFileName('');
+                  setRefImageDataUrl(null);
+                  setRefText('');
+                  setExtractedImages([]);
+                }}
+                className="p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-rose-600 shrink-0"
+                title="Xóa tệp/ảnh mẫu"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+
+            {extractedImages.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {extractedImages.map((img) => (
+                  <div
+                    key={img.id}
+                    className="relative rounded border border-slate-200 bg-white p-0.5 flex flex-col items-center"
+                    title={img.label}
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.label}
+                      className="h-14 max-w-24 object-contain rounded"
+                    />
+                    <span className="text-[9px] font-mono text-slate-500">{img.tag}</span>
+                  </div>
+                ))}
+              </div>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setRefFileName('');
-                setRefImageDataUrl(null);
-                setRefText('');
-              }}
-              className="ml-auto p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-rose-600"
-              title="Xóa ảnh/tệp mẫu"
-            >
-              <X className="w-3 h-3" />
-            </button>
           </div>
         )}
 
@@ -886,14 +903,13 @@ export default function AiAssistantPanel({
               <button
                 type="button"
                 onClick={() => {
-                  const bookTag = `${subject} ${grade} - Kết nối tri thức với cuộc sống`;
                   if (taskGroup === 'full_exam') {
                     setPrompt(
-                      `Tạo cả đề (${bookTag})\n- Nội dung / Chủ đề: [VD: Chương I - Khảo sát hàm số]\n- Hỏi về: [VD: Nhận dạng đồ thị, cực trị, tiệm cận, bài toán thực tế]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
+                      `- Nội dung / Chủ đề: [VD: Chương I - Khảo sát hàm số]\n- Hỏi về: [VD: Nhận dạng đồ thị, cực trị, tiệm cận, bài toán thực tế]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
                     );
                   } else {
                     setPrompt(
-                      `Soạn [3] câu ${TEMPLATE_LABELS[template].toLowerCase()} (${bookTag})\n- Nội dung / Chủ đề: [VD: Hàm số bậc hai chia bậc nhất]\n- Hỏi về: [VD: Phương trình hàm số từ đồ thị]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
+                      `- Số câu: [3]\n- Nội dung / Chủ đề: [VD: Hàm số bậc hai chia bậc nhất]\n- Hỏi về: [VD: Phương trình hàm số từ đồ thị]\n- Mức độ: [Biết / Hiểu / Vận dụng]`
                     );
                   }
                 }}
@@ -985,29 +1001,89 @@ export default function AiAssistantPanel({
         )}
       </div>
 
-      {/* Kết quả văn bản + hình tự động vẽ */}
+      {/* Kết quả văn bản + xem trước công thức toán học & hình ảnh */}
       {resultText && (
         <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="flex items-center gap-1 font-bold text-[11px] text-[#0d7377]">
               <Sparkles className="w-3.5 h-3.5" />
               <span>Kết quả AI</span>
             </span>
-            <span className="text-[10px] text-slate-400">
-              {formulaMode === 'omml'
-                ? 'Equation Word (OMML)'
-                : formulaMode === 'latex'
-                ? 'MathType: Alt+\\'
-                : 'Unicode'}
-            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setResultViewMode('preview')}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                  resultViewMode === 'preview'
+                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Eye className="w-3 h-3" />
+                <span>Xem công thức</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setResultViewMode('raw')}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                  resultViewMode === 'raw'
+                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Code2 className="w-3 h-3" />
+                <span>Sửa văn bản</span>
+              </button>
+            </div>
           </div>
 
-          <textarea
-            value={resultText}
-            onChange={(e) => setResultText(e.target.value)}
-            rows={8}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
-          />
+          {resultViewMode === 'preview' ? (
+            (() => {
+              const previewImageMap: Record<string, string> = {};
+              extractedImages.forEach((img) => {
+                previewImageMap[img.id] = img.dataUrl;
+              });
+              let figIdx = 0;
+              const previewText = resultText
+                .replace(/\r\n/g, '\n')
+                .split('\n')
+                .map((line) => {
+                  if (
+                    /^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i.test(
+                      line
+                    )
+                  ) {
+                    const fig = renderedFigures[figIdx];
+                    figIdx += 1;
+                    if (fig) {
+                      const key = `fig_${figIdx}`;
+                      previewImageMap[key] = fig.dataUrl;
+                      return `\n\n![Hình minh họa](${key})\n\n`;
+                    }
+                  }
+                  return line;
+                })
+                .join('\n');
+
+              return (
+                <div className="max-h-96 overflow-y-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
+                  <MathJaxRenderer
+                    content={previewText}
+                    inline={false}
+                    className="!my-0 !p-0 !bg-transparent !border-0 text-[12px]"
+                    imageMap={previewImageMap}
+                  />
+                </div>
+              );
+            })()
+          ) : (
+            <textarea
+              value={resultText}
+              onChange={(e) => setResultText(e.target.value)}
+              rows={8}
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
+            />
+          )}
 
           {/* Hiển thị các hình vẽ 300 DPI được AI tự động tạo */}
           {renderedFigures.length > 0 && (
