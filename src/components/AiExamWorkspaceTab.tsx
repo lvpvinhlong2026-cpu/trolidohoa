@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ClipboardList, Sparkles } from 'lucide-react';
 import AiAssistantPanel from '../word-addin/AiAssistantPanel';
+import WorksheetBuilderPanel from '../word-addin/WorksheetBuilderPanel';
 import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
 
+interface AiExamWorkspaceTabProps {
+  mode?: 'ai_exam' | 'worksheet';
+}
+
 /**
- * Giao diện Trợ lý AI Soạn đề & Giải Toán trên Web App chính.
+ * Giao diện Trợ lý AI Soạn đề / Tạo Phiếu học tập trên Web App chính.
  */
-export default function AiExamWorkspaceTab() {
+export default function AiExamWorkspaceTab({ mode = 'ai_exam' }: AiExamWorkspaceTabProps) {
+  const isWorksheet = mode === 'worksheet';
   const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -23,11 +29,21 @@ export default function AiExamWorkspaceTab() {
     <div className="p-4 max-w-3xl mx-auto space-y-4">
       <div className="pb-2 border-b border-slate-200 dark:border-slate-700">
         <h2 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[#0d7377]" />
-          <span>Trợ lý AI Soạn đề & Giải Toán</span>
+          {isWorksheet ? (
+            <ClipboardList className="w-4 h-4 text-[#0d7377]" />
+          ) : (
+            <Sparkles className="w-4 h-4 text-[#0d7377]" />
+          )}
+          <span>
+            {isWorksheet
+              ? 'Tạo Phiếu Học Tập (GDPT 2018)'
+              : 'Trợ lý AI Soạn đề & Giải Toán'}
+          </span>
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Soạn câu hỏi, tạo cả đề 3 phần (CV mới Bộ GD&amp;ĐT), tạo câu hỏi tương tự và tạo Phiếu học tập từ ảnh, PDF, Word (.doc/.docx) theo SGK Kết nối tri thức với cuộc sống, tự động vẽ hình 300 DPI.
+          {isWorksheet
+            ? 'Tải tệp bài học (.doc, .docx, .pdf hoặc Ảnh) để AI thiết kế Phiếu học tập (Kiến thức trọng tâm & Ví dụ minh họa) cho học sinh từ trung bình yếu trở lên.'
+            : 'Soạn câu hỏi, tạo cả đề 3 phần (CV mới Bộ GD&ĐT), tạo câu hỏi tương tự theo SGK Kết nối tri thức với cuộc sống, tự động vẽ hình 300 DPI.'}
         </p>
       </div>
 
@@ -50,12 +66,21 @@ export default function AiExamWorkspaceTab() {
         </div>
       )}
 
-      <AiAssistantPanel
-        isWordHost={false}
-        widthCm={8}
-        renderVisualBlob={handleRenderVisualBlob}
-        onToast={showToast}
-      />
+      {isWorksheet ? (
+        <WorksheetBuilderPanel
+          isWordHost={false}
+          widthCm={8}
+          renderVisualBlob={handleRenderVisualBlob}
+          onToast={showToast}
+        />
+      ) : (
+        <AiAssistantPanel
+          isWordHost={false}
+          widthCm={8}
+          renderVisualBlob={handleRenderVisualBlob}
+          onToast={showToast}
+        />
+      )}
     </div>
   );
 }

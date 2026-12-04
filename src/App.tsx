@@ -536,7 +536,14 @@ export default function App() {
               {/* 3.6.5 TAB TRỢ LÝ AI & ĐỀ THI */}
               {visitedTabs.has('ai_exam') && (
                 <div className={activeTab === 'ai_exam' ? 'block animate-fade-in' : 'hidden'}>
-                  <AiExamWorkspaceTab />
+                  <AiExamWorkspaceTab mode="ai_exam" />
+                </div>
+              )}
+
+              {/* 3.6.6 TAB PHIẾU HỌC TẬP */}
+              {visitedTabs.has('worksheet') && (
+                <div className={activeTab === 'worksheet' ? 'block animate-fade-in' : 'hidden'}>
+                  <AiExamWorkspaceTab mode="worksheet" />
                 </div>
               )}
 

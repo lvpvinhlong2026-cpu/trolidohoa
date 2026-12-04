@@ -18,9 +18,11 @@ import {
   Upload,
   X,
   Loader2,
-  GitFork
+  GitFork,
+  ClipboardList
 } from 'lucide-react';
 import AiAssistantPanel from './AiAssistantPanel';
+import WorksheetBuilderPanel from './WorksheetBuilderPanel';
 
 const InequalityGraphTool = lazy(() => import('../components/InequalityGraphTool'));
 const NumberLineTool = lazy(() => import('../components/NumberLineTool'));
@@ -51,7 +53,7 @@ import {
   OfficeStatus
 } from './officeBridge';
 
-type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai';
+type AddinTab = 'graph' | 'bbt' | 'tree' | 'ai' | 'worksheet';
 type GraphSubMode = 'oxy' | 'inequality' | 'number_line';
 type BbtSubMode = 'auto' | 'custom';
 type TreeSubMode = 'prob_tree' | 'analysis_tree';
@@ -602,6 +604,17 @@ export default function WordAddinApp() {
           <Sparkles className="w-3.5 h-3.5" />
           <span>Trợ lý AI</span>
         </button>
+        <button
+          onClick={() => setActiveTab('worksheet')}
+          className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
+            activeTab === 'worksheet'
+              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              : 'border-transparent text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <ClipboardList className="w-3.5 h-3.5" />
+          <span>Phiếu HT</span>
+        </button>
       </nav>
 
       {/* Thông báo Toast */}
@@ -959,6 +972,15 @@ export default function WordAddinApp() {
 
         {activeTab === 'ai' && (
           <AiAssistantPanel
+            isWordHost={officeStatus.isWordHost}
+            widthCm={widthCm}
+            renderVisualBlob={renderVisualBlob}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'worksheet' && (
+          <WorksheetBuilderPanel
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
             renderVisualBlob={renderVisualBlob}

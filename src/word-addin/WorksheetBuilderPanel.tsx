@@ -1,0 +1,821 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  Calculator,
+  ClipboardList,
+  ClipboardPaste,
+  Code2,
+  Copy,
+  Crop,
+  ExternalLink,
+  Eye,
+  FileCheck2,
+  FileText,
+  KeyRound,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import MathJaxRenderer from '../components/MathJaxRenderer';
+import ImageCropModal from '../components/ImageCropModal';
+import {
+  extractLessonFromFile,
+  ExtractedLessonImage,
+} from '../utils/lessonFileExtractor';
+import { convertLatexToUnicode } from '../utils/examTools';
+import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
+import { insertAiContentIntoWord } from './officeBridge';
+
+const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
+const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
+
+const SUBJECT_OPTIONS = [
+  'Toán',
+  'Vật lí',
+  'Hóa học',
+  'Sinh học',
+  'Tin học',
+  'Ngữ văn',
+  'Lịch sử',
+  'Địa lí',
+  'Tiếng Anh',
+  'GDKT & PL',
+  'Công nghệ',
+] as const;
+
+const GRADE_OPTIONS = ['10', '11', '12'] as const;
+
+interface WorksheetBuilderPanelProps {
+  isWordHost: boolean;
+  widthCm: number;
+  renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
+  onToast: (text: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export default function WorksheetBuilderPanel({
+  isWordHost,
+  widthCm,
+  renderVisualBlob,
+  onToast,
+}: WorksheetBuilderPanelProps) {
+  const [subject, setSubject] = useState<string>('Toán');
+  const [grade, setGrade] = useState<string>('12');
+
+  const [includeTheory, setIncludeTheory] = useState<boolean>(true);
+  const [includeCasio, setIncludeCasio] = useState<boolean>(true);
+  const [includeFillBlanks, setIncludeFillBlanks] = useState<boolean>(true);
+  const [levels, setLevels] = useState<{
+    biet: boolean;
+    hieu: boolean;
+    vandung: boolean;
+  }>({ biet: true, hieu: true, vandung: true });
+
+  const [extraNote, setExtraNote] = useState<string>('');
+  const [lessonFileName, setLessonFileName] = useState<string>('');
+  const [lessonText, setLessonText] = useState<string>('');
+  const [lessonImages, setLessonImages] = useState<ExtractedLessonImage[]>([]);
+  const [isExtracting, setIsExtracting] = useState<boolean>(false);
+  const [croppingImage, setCroppingImage] = useState<ExtractedLessonImage | null>(null);
+
+  const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
+  const [apiKeysText, setApiKeysText] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS_ID) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [isInserting, setIsInserting] = useState<boolean>(false);
+  const [resultText, setResultText] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const parsedKeysCount = apiKeysText
+    .split(/[\n,;]+/)
+    .map((k) => k.trim())
+    .filter(Boolean).length;
+
+  const handleSaveApiKeys = (value: string) => {
+    setApiKeysText(value);
+    try {
+      localStorage.setItem(STORAGE_KEYS_ID, value);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleUploadLesson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsExtracting(true);
+    setLessonFileName(file.name);
+    try {
+      const extracted = await extractLessonFromFile(file);
+      setLessonText(extracted.text);
+      setLessonImages(extracted.images);
+
+      const parts: string[] = [];
+      if (extracted.text) parts.push(`${extracted.text.length} ký tự`);
+      if (extracted.images.length > 0) parts.push(`${extracted.images.length} hình ảnh`);
+      if (extracted.notice) {
+        onToast(extracted.notice, 'info');
+      } else if (parts.length > 0) {
+        onToast(`Đã nạp ${file.name} (${parts.join(', ')}).`, 'success');
+      } else {
+        onToast(`Đã nạp tệp ${file.name}.`, 'info');
+      }
+    } catch (err: any) {
+      onToast(
+        err?.message || `Không thể đọc tệp ${file.name}. Hãy thử .docx, .pdf hoặc ảnh.`,
+        'error'
+      );
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
+  const handlePasteImage = async () => {
+    try {
+      if (navigator.clipboard && 'read' in navigator.clipboard) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const reader = new FileReader();
+            reader.onload = () => {
+              const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+              if (!dataUrl) return;
+              const nextIdx = lessonImages.length + 1;
+              const newImg: ExtractedLessonImage = {
+                id: `image_${nextIdx}`,
+                tag: `[HÌNH_${nextIdx}]`,
+                dataUrl,
+                label: `Ảnh dán ${nextIdx}`,
+              };
+              setLessonImages((prev) => [...prev, newImg]);
+              if (!lessonFileName) setLessonFileName('Ảnh bài học dán từ Clipboard');
+              onToast(`Đã thêm ${newImg.tag} từ Clipboard!`, 'success');
+            };
+            reader.readAsDataURL(blob);
+            return;
+          }
+        }
+      }
+      onToast('Clipboard không có hình ảnh. Hãy chụp màn hình rồi bấm Ctrl+V hoặc chọn tệp.', 'info');
+    } catch {
+      onToast('Không thể đọc Clipboard. Hãy dùng nút Tải tệp bài học.', 'info');
+    }
+  };
+
+  const buildWorksheetPrompt = (): string => {
+    const selectedLevels = [
+      levels.biet ? 'Biết' : '',
+      levels.hieu ? 'Hiểu' : '',
+      levels.vandung ? 'Vận dụng' : '',
+    ].filter(Boolean);
+    const levelText =
+      selectedLevels.length > 0 ? selectedLevels.join(' -> ') : 'Biết -> Hiểu -> Vận dụng';
+
+    const imageList =
+      lessonImages.length > 0
+        ? lessonImages.map((img) => `${img.tag} (${img.label})`).join(', ')
+        : '';
+
+    return [
+      `Bạn là Chuyên gia Giáo dục nhiều năm kinh nghiệm giảng dạy môn ${subject} THPT và Chuyên gia Thiết kế Phiếu học tập chuẩn Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}).`,
+      'Nhiệm vụ: Dựa vào nội dung bài học / sách giáo khoa đính kèm bên dưới, hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh, khoa học và dễ hiểu dành cho HỌC SINH TỪ TRUNG BÌNH YẾU TRỞ LÊN đều có thể tự đọc, làm theo và hoàn thành được.',
+      'Yêu cầu thiết kế BẮT BUỘC:',
+      '- Ngôn ngữ gần gũi, trình bày mạch lạc, chia nhỏ các bước tư duy để học sinh trung bình yếu không bị ngợp.',
+      includeFillBlanks
+        ? '- Có xen kẽ các chỗ trống điền khuyết (`...`) ở những ý chốt hoặc bước tính toán đơn giản để học sinh tự tay điền vào phiếu.'
+        : '',
+      includeTheory
+        ? '- **PHẦN I. KIẾN THỨC TRỌNG TÂM (Tóm tắt lí thuyết)**: Tóm tắt thật ngắn gọn, cô đọng, trực quan các định nghĩa, công thức, dấu hiệu nhận biết cốt lõi của bài học.'
+        : '- Không cần tóm tắt lí thuyết dài dòng; nhắc lại ngắn gọn công thức ngay trước khi làm ví dụ.',
+      `- **PHẦN II. CÁC VÍ DỤ & BÀI TẬP MINH HỌA** (Phân tầng rõ theo tiến trình: **${levelText}**):`,
+      '  + Ghi rõ nhãn mức độ cho từng ví dụ (vd: `[Mức độ: Biết]`, `[Mức độ: Hiểu]`, `[Mức độ: Vận dụng]`), độ khó tăng dần vừa sức.',
+      '  + Mỗi ví dụ gồm: Đề bài rõ ràng + **Hướng dẫn giải từng bước** (tường minh, không nhảy bước).',
+      includeCasio
+        ? '  + **Hướng dẫn bấm máy tính CASIO (fx-570VN / fx-580VNX / fx-880BTG)**: Với các dạng bài tính toán/kiểm tra kết quả được bằng máy tính, BẮT BUỘC thêm mục hướng dẫn bấm máy CASIO từng phím bấm cụ thể (vd: `MENU 9`, `SHIFT`, `CALC`, `TABLE`...) để học sinh trung bình yếu dễ dàng kiểm tra và tìm nhanh đáp án.'
+        : '',
+      '- Mọi công thức toán học đặt trong cặp `$...$` hoặc `$$...$$` theo chuẩn LaTeX.',
+      imageList
+        ? `- SỬ DỤNG HÌNH ẢNH TỪ TÀI LIỆU ĐÃ TẢI LÊN: Hiện có các hình: ${imageList}. Hãy chèn đúng thẻ ${lessonImages.map((img) => img.tag).join(' hoặc ')} trên một dòng riêng ngay tại vị trí minh họa phù hợp trong phiếu.`
+        : '',
+      lessonText ? `\nNội dung bài học / SGK tải lên:\n${lessonText}` : '',
+      extraNote.trim() ? `\nGhi chú thêm của giáo viên:\n${extraNote.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const callGeminiDirect = async (fullPrompt: string): Promise<string> => {
+    const keys = apiKeysText
+      .split(/[\n,;]+/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    if (keys.length === 0) {
+      throw new Error('Chưa có Gemini API Key. Bấm nút "API Key" ở góc trên để dán key vào.');
+    }
+
+    const parts: any[] = [{ text: fullPrompt }];
+    for (const img of lessonImages.slice(0, 4)) {
+      const match = img.dataUrl.match(/^data:([^;]+);base64,/);
+      const mimeType = match ? match[1] : 'image/jpeg';
+      const data = img.dataUrl.includes(',') ? img.dataUrl.split(',')[1] : img.dataUrl;
+      parts.push({ inlineData: { mimeType, data } });
+    }
+
+    let cachedModel = '';
+    try {
+      cachedModel = localStorage.getItem(STORAGE_MODEL_ID) || '';
+    } catch {
+      // ignore
+    }
+
+    const models = Array.from(
+      new Set(
+        [
+          ...(cachedModel && !/lite/i.test(cachedModel) ? [cachedModel] : []),
+          'gemini-3.8-flash',
+          'gemini-3.5-flash',
+          'gemini-3.5-flash-lite',
+          cachedModel,
+        ].filter(Boolean)
+      )
+    );
+    let lastErr = '';
+
+    for (const key of keys) {
+      for (const model of models) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: { temperature: 0.35, maxOutputTokens: 8192 },
+            }),
+          });
+          const json = await r.json();
+          const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (r.ok && text) {
+            try {
+              localStorage.setItem(STORAGE_MODEL_ID, model);
+            } catch {
+              // ignore
+            }
+            return text;
+          }
+          lastErr = json?.error?.message || `HTTP ${r.status}`;
+        } catch (e: any) {
+          lastErr = e?.message || String(e);
+        }
+      }
+    }
+
+    throw new Error(`Không gọi được Gemini AI: ${lastErr}`);
+  };
+
+  const handleGenerateWorksheet = async () => {
+    if (!lessonText.trim() && lessonImages.length === 0 && !extraNote.trim()) {
+      const msg = 'Vui lòng tải tệp bài học (.doc, .docx, .pdf, Ảnh) hoặc dán ảnh trước.';
+      setErrorMsg(msg);
+      onToast(msg, 'error');
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsGenerating(true);
+    const fullPrompt = buildWorksheetPrompt();
+
+    if (parsedKeysCount > 0) {
+      try {
+        const directText = await callGeminiDirect(fullPrompt);
+        setResultText(directText);
+        setViewMode('preview');
+        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+        setIsGenerating(false);
+        return;
+      } catch {
+        // Fallback sang /api/gemini nếu gọi trực tiếp bị chặn
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          prompt: fullPrompt,
+          model: 'gemini-3.8-flash',
+          apiKey: apiKeysText.trim() || undefined,
+          imageBase64: lessonImages[0]?.dataUrl || undefined,
+          temperature: 0.35,
+        }),
+      });
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      if (res.ok && data?.text) {
+        setResultText(data.text);
+        setViewMode('preview');
+        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+        return;
+      }
+
+      if (!data || res.status === 404 || res.status === 504) {
+        const directText = await callGeminiDirect(fullPrompt);
+        setResultText(directText);
+        setViewMode('preview');
+        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+        return;
+      }
+
+      throw new Error(data?.error || `Lỗi máy chủ (${res.status}).`);
+    } catch (err: any) {
+      const msg =
+        err?.name === 'AbortError'
+          ? 'Quá thời gian chờ (60s). Vui lòng thử lại với phần nội dung ngắn hơn.'
+          : err?.message || 'Không thể kết nối tới AI.';
+      setErrorMsg(msg);
+      onToast(msg, 'error');
+    } finally {
+      clearTimeout(timer);
+      setIsGenerating(false);
+    }
+  };
+
+  const handleInsertToWord = async () => {
+    if (!resultText.trim()) return;
+    setIsInserting(true);
+    try {
+      const res = await insertAiContentIntoWord(resultText, {
+        formulaMode: isWordHost ? 'omml' : 'latex',
+        underlineCorrect: false,
+        autoDrawGraphs: true,
+        widthCm: widthCm || 7,
+        renderVisualBlob:
+          renderVisualBlob ??
+          (async (kind, expr) => {
+            const asset = await renderAiVisualAsset(kind, expr);
+            return asset?.blob ?? null;
+          }),
+        uploadedImages: lessonImages.map((img) => ({
+          id: img.id,
+          dataUrl: img.dataUrl,
+        })),
+      });
+      onToast(res.message, res.mode === 'word' ? 'success' : 'info');
+    } catch (err: any) {
+      onToast(err?.message || 'Lỗi khi chèn Phiếu học tập vào Word.', 'error');
+    } finally {
+      setIsInserting(false);
+    }
+  };
+
+  const handleCopyText = async () => {
+    if (!resultText.trim()) return;
+    await navigator.clipboard.writeText(convertLatexToUnicode(resultText));
+    onToast('Đã sao chép nội dung Phiếu học tập!', 'success');
+  };
+
+  const previewImageMap: Record<string, string> = {};
+  lessonImages.forEach((img) => {
+    previewImageMap[img.id] = img.dataUrl;
+  });
+
+  return (
+    <div className="space-y-2.5">
+      {/* 1. Thanh tiêu đề & API Key */}
+      <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0d7377]">
+            <ClipboardList className="w-4 h-4" />
+            <span>Thiết kế Phiếu học tập (GDPT 2018)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowApiKeys((v) => !v)}
+            className={`px-2 py-1 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+              parsedKeysCount > 0
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-amber-50 text-amber-700 border-amber-200'
+            }`}
+          >
+            <KeyRound className="w-3 h-3" />
+            <span>{parsedKeysCount > 0 ? `API Key (${parsedKeysCount})` : 'Nhập API Key'}</span>
+          </button>
+        </div>
+
+        {showApiKeys && (
+          <div className="p-2 rounded bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-semibold text-slate-600">
+                Dán Gemini API Key (mỗi dòng 1 key):
+              </span>
+              <a
+                href="https://aistudio.google.com/app/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0d7377] hover:underline"
+              >
+                <span>Lấy Key</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            </div>
+            <textarea
+              value={apiKeysText}
+              onChange={(e) => handleSaveApiKeys(e.target.value)}
+              rows={2}
+              placeholder="AIzaSy..."
+              className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-mono focus:outline-none focus:border-[#0d7377]"
+            />
+          </div>
+        )}
+
+        {/* 2. Nguồn nạp bài học / SGK */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[10.5px] font-bold text-slate-700 flex items-center gap-1">
+              <BookOpen className="w-3.5 h-3.5 text-[#0d7377]" />
+              <span>1. Nguồn bài học / Sách giáo khoa</span>
+            </span>
+            <button
+              type="button"
+              onClick={handlePasteImage}
+              className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
+            >
+              <ClipboardPaste className="w-3 h-3" />
+              <span>Dán ảnh</span>
+            </button>
+          </div>
+
+          <label className="w-full border border-dashed border-[#0d7377]/50 hover:border-[#0d7377] bg-teal-50/40 hover:bg-teal-50/70 rounded-lg p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+            {isExtracting ? (
+              <Loader2 className="w-4 h-4 animate-spin text-[#0d7377]" />
+            ) : (
+              <Upload className="w-4 h-4 text-[#0d7377]" />
+            )}
+            <div className="text-center">
+              <div className="text-[11px] font-bold text-[#0d7377]">
+                {isExtracting
+                  ? 'Đang đọc nội dung & hình ảnh...'
+                  : 'Tải tệp bài học / SGK (.doc, .docx, .pdf, Ảnh)'}
+              </div>
+              <div className="text-[9.5px] text-slate-500">
+                Hỗ trợ trích xuất chữ và cắt hình ảnh trực tiếp từ tài liệu
+              </div>
+            </div>
+            <input
+              type="file"
+              accept=".doc,.docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,image/*,.txt,.md"
+              onChange={handleUploadLesson}
+              className="hidden"
+            />
+          </label>
+
+          {/* Danh sách hình ảnh trích xuất + Nút cắt hình */}
+          {(lessonFileName || lessonImages.length > 0) && (
+            <div className="p-2 rounded border border-slate-200 bg-slate-50 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 text-[10px] text-slate-700 truncate flex items-center gap-1">
+                  <FileText className="w-3.5 h-3.5 text-[#0d7377] shrink-0" />
+                  <b className="truncate">{lessonFileName || 'Tài liệu đã nạp'}</b>
+                  {lessonText ? <span>• {lessonText.length} ký tự</span> : null}
+                  {lessonImages.length > 0 ? <span>• {lessonImages.length} hình</span> : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLessonFileName('');
+                    setLessonText('');
+                    setLessonImages([]);
+                  }}
+                  className="p-1 rounded border border-slate-200 bg-white text-slate-400 hover:text-rose-600 shrink-0"
+                  title="Xóa tài liệu"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+
+              {lessonImages.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {lessonImages.map((img, idx) => (
+                    <div
+                      key={img.id}
+                      className="rounded border border-slate-200 bg-white p-1 flex flex-col items-center gap-1"
+                      title={img.label}
+                    >
+                      <img
+                        src={img.dataUrl}
+                        alt={img.label}
+                        className="h-16 max-w-28 object-contain rounded"
+                      />
+                      <div className="w-full flex items-center justify-between gap-1">
+                        <span className="text-[9px] font-mono text-slate-500">{img.tag}</span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setCroppingImage(img)}
+                            className="px-1.5 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[9px] font-semibold flex items-center gap-0.5"
+                            title="Cắt hình ảnh này để đưa vào phiếu học tập"
+                          >
+                            <Crop className="w-2.5 h-2.5" />
+                            <span>Cắt</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = lessonImages
+                                .filter((_, i) => i !== idx)
+                                .map((item, newIdx) => ({
+                                  ...item,
+                                  id: `image_${newIdx + 1}`,
+                                  tag: `[HÌNH_${newIdx + 1}]`,
+                                }));
+                              setLessonImages(next);
+                            }}
+                            className="p-0.5 rounded bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200"
+                            title="Xóa hình này"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Môn, Lớp & Tùy chọn Phiếu học tập */}
+        <div className="space-y-2 pt-1 border-t border-slate-100">
+          <div className="text-[10.5px] font-bold text-slate-700">
+            2. Tùy chọn thiết kế Phiếu học tập
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+            >
+              {SUBJECT_OPTIONS.map((subj) => (
+                <option key={subj} value={subj}>
+                  Môn: {subj}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={grade}
+              onChange={(e) => setGrade(e.target.value)}
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+            >
+              {GRADE_OPTIONS.map((g) => (
+                <option key={g} value={g}>
+                  Lớp {g} (KNTT)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="p-2 rounded bg-slate-50 border border-slate-200/80 space-y-1.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center gap-3 text-slate-700 font-medium">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeTheory}
+                  onChange={(e) => setIncludeTheory(e.target.checked)}
+                  className="accent-[#0d7377]"
+                />
+                <span>Tóm tắt lí thuyết</span>
+              </label>
+
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeCasio}
+                  onChange={(e) => setIncludeCasio(e.target.checked)}
+                  className="accent-[#0d7377]"
+                />
+                <Calculator className="w-3 h-3 text-[#0d7377]" />
+                <span>Hướng dẫn CASIO</span>
+              </label>
+
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeFillBlanks}
+                  onChange={(e) => setIncludeFillBlanks(e.target.checked)}
+                  className="accent-[#0d7377]"
+                />
+                <span>Ô điền khuyết (...)</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-slate-200/80">
+              <span className="text-[10px] font-semibold text-slate-600">
+                Phân tầng mức độ:
+              </span>
+              {(
+                [
+                  ['biet', 'Biết'],
+                  ['hieu', 'Hiểu'],
+                  ['vandung', 'Vận dụng'],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center gap-1 cursor-pointer text-slate-700 font-medium"
+                >
+                  <input
+                    type="checkbox"
+                    checked={levels[key]}
+                    onChange={(e) =>
+                      setLevels((prev) => ({ ...prev, [key]: e.target.checked }))
+                    }
+                    className="accent-[#0d7377]"
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <textarea
+            value={extraNote}
+            onChange={(e) => setExtraNote(e.target.value)}
+            rows={2}
+            className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
+            placeholder="Ghi chú thêm nếu cần (không bắt buộc, VD: tập trung phần tìm tiệm cận, thêm 2 ví dụ CASIO)..."
+          />
+        </div>
+
+        {/* Nút tạo phiếu */}
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={handleGenerateWorksheet}
+            disabled={isGenerating}
+            className="flex-1 py-2 px-3 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+          >
+            {isGenerating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>{isGenerating ? 'Đang thiết kế phiếu...' : 'Tạo Phiếu học tập'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResultText('');
+              setErrorMsg(null);
+            }}
+            className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
+            title="Xóa kết quả"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] leading-snug">
+            <b>Lỗi:</b> {errorMsg}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Kết quả Phiếu học tập */}
+      {resultText && (
+        <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1 font-bold text-[11px] text-[#0d7377]">
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Phiếu học tập đã tạo</span>
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setViewMode('preview')}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                  viewMode === 'preview'
+                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Eye className="w-3 h-3" />
+                <span>Xem phiếu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('raw')}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
+                  viewMode === 'raw'
+                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Code2 className="w-3 h-3" />
+                <span>Sửa văn bản</span>
+              </button>
+            </div>
+          </div>
+
+          {viewMode === 'preview' ? (
+            <div className="max-h-96 overflow-y-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
+              <MathJaxRenderer
+                content={resultText}
+                inline={false}
+                className="!my-0 !p-0 !bg-transparent !border-0 text-[12px]"
+                imageMap={previewImageMap}
+              />
+            </div>
+          ) : (
+            <textarea
+              value={resultText}
+              onChange={(e) => setResultText(e.target.value)}
+              rows={10}
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
+            />
+          )}
+
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={handleInsertToWord}
+              disabled={isInserting}
+              className="flex-1 py-2 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+            >
+              {isInserting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileCheck2 className="w-3.5 h-3.5" />
+              )}
+              <span>{isWordHost ? 'Chèn Phiếu vào Word' : 'Sao chép chuẩn'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyText}
+              className="px-3 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {croppingImage && (
+        <ImageCropModal
+          imageUrl={croppingImage.dataUrl}
+          imageLabel={croppingImage.label}
+          onClose={() => setCroppingImage(null)}
+          onApply={(croppedDataUrl, mode) => {
+            if (mode === 'replace') {
+              setLessonImages((prev) =>
+                prev.map((item) =>
+                  item.id === croppingImage.id
+                    ? { ...item, dataUrl: croppedDataUrl, label: `${item.label} (đã cắt)` }
+                    : item
+                )
+              );
+              onToast(`Đã cắt và cập nhật ${croppingImage.tag}!`, 'success');
+            } else {
+              const newIdx = lessonImages.length + 1;
+              const newImg: ExtractedLessonImage = {
+                id: `image_${newIdx}`,
+                tag: `[HÌNH_${newIdx}]`,
+                dataUrl: croppedDataUrl,
+                label: `Hình cắt ${newIdx}`,
+              };
+              setLessonImages((prev) => [...prev, newImg]);
+              onToast(`Đã thêm ảnh cắt mới ${newImg.tag}!`, 'success');
+            }
+            setCroppingImage(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

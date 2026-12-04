@@ -13,6 +13,7 @@ export type RibbonTabId =
   | 'stats_prob'
   | 'space_3d'
   | 'ai_exam'
+  | 'worksheet'
   | 'format'; // Contextual Tab
 
 export type GraphicCategory =
