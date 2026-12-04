@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Calculator,
@@ -6,7 +6,6 @@ import {
   ClipboardPaste,
   Code2,
   Copy,
-  Crop,
   ExternalLink,
   Eye,
   FileCheck2,
@@ -19,10 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import MathJaxRenderer from '../components/MathJaxRenderer';
-import ImageCropModal from '../components/ImageCropModal';
 import {
   extractLessonFromFile,
   ExtractedLessonImage,
+  resolveAiAutoCrops,
 } from '../utils/lessonFileExtractor';
 import { convertLatexToUnicode } from '../utils/examTools';
 import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
@@ -76,8 +75,8 @@ export default function WorksheetBuilderPanel({
   const [lessonFileName, setLessonFileName] = useState<string>('');
   const [lessonText, setLessonText] = useState<string>('');
   const [lessonImages, setLessonImages] = useState<ExtractedLessonImage[]>([]);
+  const [worksheetImages, setWorksheetImages] = useState<ExtractedLessonImage[]>([]);
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
-  const [croppingImage, setCroppingImage] = useState<ExtractedLessonImage | null>(null);
 
   const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
   const [apiKeysText, setApiKeysText] = useState<string>(() => {
@@ -91,8 +90,70 @@ export default function WorksheetBuilderPanel({
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
+  const [renderedFigures, setRenderedFigures] = useState<
+    { id: string; kind: 'graph' | 'bbt'; expr: string; dataUrl: string }[]
+  >([]);
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!resultText.trim()) {
+      setRenderedFigures([]);
+      return;
+    }
+
+    let cancelled = false;
+    const lines = resultText.replace(/\r\n/g, '\n').split('\n');
+    const tags: { kind: 'graph' | 'bbt'; expr: string }[] = [];
+    for (const line of lines) {
+      const m = line.match(
+        /^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i
+      );
+      if (m) {
+        tags.push({ kind: /BBT/i.test(line) ? 'bbt' : 'graph', expr: m[1].trim() });
+      }
+    }
+
+    if (tags.length === 0) {
+      setRenderedFigures([]);
+      return;
+    }
+
+    (async () => {
+      const figs: { id: string; kind: 'graph' | 'bbt'; expr: string; dataUrl: string }[] = [];
+      for (let i = 0; i < tags.length; i++) {
+        const t = tags[i];
+        let dataUrl = '';
+        if (renderVisualBlob) {
+          const blob = await renderVisualBlob(t.kind, t.expr);
+          if (blob) {
+            dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () =>
+                resolve(typeof reader.result === 'string' ? reader.result : '');
+              reader.readAsDataURL(blob);
+            });
+          }
+        } else {
+          const asset = await renderAiVisualAsset(t.kind, t.expr);
+          if (asset) dataUrl = asset.dataUrl;
+        }
+        if (dataUrl && !cancelled) {
+          figs.push({
+            id: `fig_${figs.length + 1}`,
+            kind: t.kind,
+            expr: t.expr,
+            dataUrl,
+          });
+        }
+      }
+      if (!cancelled) setRenderedFigures(figs);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [resultText]);
 
   const parsedKeysCount = apiKeysText
     .split(/[\n,;]+/)
@@ -205,9 +266,18 @@ export default function WorksheetBuilderPanel({
       includeCasio
         ? '  + **Hướng dẫn bấm máy tính CASIO (fx-570VN / fx-580VNX / fx-880BTG)**: Với các dạng bài tính toán/kiểm tra kết quả được bằng máy tính, BẮT BUỘC thêm mục hướng dẫn bấm máy CASIO từng phím bấm cụ thể (vd: `MENU 9`, `SHIFT`, `CALC`, `TABLE`...) để học sinh trung bình yếu dễ dàng kiểm tra và tìm nhanh đáp án.'
         : '',
-      '- Mọi công thức toán học đặt trong cặp `$...$` hoặc `$$...$$` theo chuẩn LaTeX.',
+      '- Mọi công thức toán học đặt trong cặp `$...$` hoặc `$$...$$` theo chuẩn LaTeX (không để khoảng trắng thừa sát dấu `$`).',
+      '- TỰ ĐỘNG VẼ BẢNG BIẾN THIÊN, ĐỒ THỊ HÀM SỐ & HÌNH HỌC (QUAN TRỌNG):',
+      '  + TUYỆT ĐỐI KHÔNG dùng bảng Markdown (`| x | y\' | y |`) để vẽ bảng biến thiên.',
+      '  + Khi cần Bảng biến thiên hoặc Đồ thị của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC đặt 1 dòng riêng với cú pháp đại số thuần túy (KHÔNG dùng `\\frac`): `[VẼ_BBT: biểu_thức_f(x)]` hoặc `[VẼ_ĐỒ_THỊ: biểu_thức_f(x)]` (ví dụ: `[VẼ_BBT: x^3 - 3x^2 + 2]`, `[VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)]`).',
+      '  + Khi cần hình vẽ Hình học (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG chuẩn trên nền trắng đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất `stroke-dasharray="5,4"`, ghi rõ tên các điểm A, B, C, S...).',
       imageList
-        ? `- SỬ DỤNG HÌNH ẢNH TỪ TÀI LIỆU ĐÃ TẢI LÊN: Hiện có các hình: ${imageList}. Hãy chèn đúng thẻ ${lessonImages.map((img) => img.tag).join(' hoặc ')} trên một dòng riêng ngay tại vị trí minh họa phù hợp trong phiếu.`
+        ? `- TỰ ĐỘNG CẮT HÌNH ẢNH CẦN THIẾT TỪ TÀI LIỆU ĐÃ TẢI LÊN (Hiện có: ${imageList}):\n` +
+          '  + Nếu ảnh đính kèm là cả trang sách giáo khoa / trang PDF hoặc chứa nhiều hình lẫn chữ, TUYỆT ĐỐI KHÔNG chèn nguyên cả trang (không viết [HÌNH_1]).\n' +
+          '  + Thay vào đó, bạn hãy TỰ CẮT đúng khung hình vẽ/đồ thị/bảng biểu cần dùng bằng 1 dòng riêng với cú pháp chính xác:\n' +
+          '    [CẮT_HÌNH: số_ảnh | ymin, xmin, ymax, xmax | mô_tả_ngắn]\n' +
+          '    (trong đó số_ảnh là 1, 2, 3... theo thứ tự ảnh đính kèm; ymin, xmin, ymax, xmax là tọa độ khung hình chuẩn hóa từ 0 đến 1000, ví dụ: [CẮT_HÌNH: 1 | 35, 730, 195, 910 | Hình 1.2: Đồ thị y = x^2]).\n' +
+          '  + Chỉ dùng trực tiếp [HÌNH_1] nếu ảnh đó đã là một hình vẽ đơn lẻ sẵn (không phải cả trang sách).'
         : '',
       lessonText ? `\nNội dung bài học / SGK tải lên:\n${lessonText}` : '',
       extraNote.trim() ? `\nGhi chú thêm của giáo viên:\n${extraNote.trim()}` : '',
@@ -300,7 +370,9 @@ export default function WorksheetBuilderPanel({
     if (parsedKeysCount > 0) {
       try {
         const directText = await callGeminiDirect(fullPrompt);
-        setResultText(directText);
+        const resolved = await resolveAiAutoCrops(directText, lessonImages);
+        setResultText(resolved.processedText);
+        setWorksheetImages(resolved.finalImages);
         setViewMode('preview');
         onToast('Đã thiết kế xong Phiếu học tập!', 'success');
         setIsGenerating(false);
@@ -334,7 +406,9 @@ export default function WorksheetBuilderPanel({
       }
 
       if (res.ok && data?.text) {
-        setResultText(data.text);
+        const resolved = await resolveAiAutoCrops(data.text, lessonImages);
+        setResultText(resolved.processedText);
+        setWorksheetImages(resolved.finalImages);
         setViewMode('preview');
         onToast('Đã thiết kế xong Phiếu học tập!', 'success');
         return;
@@ -342,7 +416,9 @@ export default function WorksheetBuilderPanel({
 
       if (!data || res.status === 404 || res.status === 504) {
         const directText = await callGeminiDirect(fullPrompt);
-        setResultText(directText);
+        const resolved = await resolveAiAutoCrops(directText, lessonImages);
+        setResultText(resolved.processedText);
+        setWorksheetImages(resolved.finalImages);
         setViewMode('preview');
         onToast('Đã thiết kế xong Phiếu học tập!', 'success');
         return;
@@ -377,10 +453,12 @@ export default function WorksheetBuilderPanel({
             const asset = await renderAiVisualAsset(kind, expr);
             return asset?.blob ?? null;
           }),
-        uploadedImages: lessonImages.map((img) => ({
-          id: img.id,
-          dataUrl: img.dataUrl,
-        })),
+        uploadedImages: (worksheetImages.length > 0 ? worksheetImages : lessonImages).map(
+          (img) => ({
+            id: img.id,
+            dataUrl: img.dataUrl,
+          })
+        ),
       });
       onToast(res.message, res.mode === 'word' ? 'success' : 'info');
     } catch (err: any) {
@@ -397,7 +475,7 @@ export default function WorksheetBuilderPanel({
   };
 
   const previewImageMap: Record<string, string> = {};
-  lessonImages.forEach((img) => {
+  (worksheetImages.length > 0 ? worksheetImages : lessonImages).forEach((img) => {
     previewImageMap[img.id] = img.dataUrl;
   });
 
@@ -491,78 +569,32 @@ export default function WorksheetBuilderPanel({
             />
           </label>
 
-          {/* Danh sách hình ảnh trích xuất + Nút cắt hình */}
+          {/* Thông tin tài liệu đã nạp (AI sẽ tự động đọc và cắt hình cần thiết) */}
           {(lessonFileName || lessonImages.length > 0) && (
-            <div className="p-2 rounded border border-slate-200 bg-slate-50 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 text-[10px] text-slate-700 truncate flex items-center gap-1">
-                  <FileText className="w-3.5 h-3.5 text-[#0d7377] shrink-0" />
-                  <b className="truncate">{lessonFileName || 'Tài liệu đã nạp'}</b>
-                  {lessonText ? <span>• {lessonText.length} ký tự</span> : null}
-                  {lessonImages.length > 0 ? <span>• {lessonImages.length} hình</span> : null}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLessonFileName('');
-                    setLessonText('');
-                    setLessonImages([]);
-                  }}
-                  className="p-1 rounded border border-slate-200 bg-white text-slate-400 hover:text-rose-600 shrink-0"
-                  title="Xóa tài liệu"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+            <div className="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <div className="min-w-0 text-[10.5px] text-slate-700 truncate flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-[#0d7377] shrink-0" />
+                <b className="truncate">{lessonFileName || 'Tài liệu đã nạp'}</b>
+                {lessonText ? <span>• {lessonText.length} ký tự</span> : null}
+                {lessonImages.length > 0 ? (
+                  <span className="text-slate-500">
+                    • {lessonImages.length} trang/ảnh (AI tự cắt hình cần dùng)
+                  </span>
+                ) : null}
               </div>
-
-              {lessonImages.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {lessonImages.map((img, idx) => (
-                    <div
-                      key={img.id}
-                      className="rounded border border-slate-200 bg-white p-1 flex flex-col items-center gap-1"
-                      title={img.label}
-                    >
-                      <img
-                        src={img.dataUrl}
-                        alt={img.label}
-                        className="h-16 max-w-28 object-contain rounded"
-                      />
-                      <div className="w-full flex items-center justify-between gap-1">
-                        <span className="text-[9px] font-mono text-slate-500">{img.tag}</span>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setCroppingImage(img)}
-                            className="px-1.5 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[9px] font-semibold flex items-center gap-0.5"
-                            title="Cắt hình ảnh này để đưa vào phiếu học tập"
-                          >
-                            <Crop className="w-2.5 h-2.5" />
-                            <span>Cắt</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = lessonImages
-                                .filter((_, i) => i !== idx)
-                                .map((item, newIdx) => ({
-                                  ...item,
-                                  id: `image_${newIdx + 1}`,
-                                  tag: `[HÌNH_${newIdx + 1}]`,
-                                }));
-                              setLessonImages(next);
-                            }}
-                            className="p-0.5 rounded bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200"
-                            title="Xóa hình này"
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setLessonFileName('');
+                  setLessonText('');
+                  setLessonImages([]);
+                  setWorksheetImages([]);
+                }}
+                className="p-1 rounded border border-slate-200 bg-white text-slate-400 hover:text-rose-600 shrink-0"
+                title="Xóa tài liệu"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
         </div>
@@ -743,14 +775,41 @@ export default function WorksheetBuilderPanel({
           </div>
 
           {viewMode === 'preview' ? (
-            <div className="max-h-96 overflow-y-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
-              <MathJaxRenderer
-                content={resultText}
-                inline={false}
-                className="!my-0 !p-0 !bg-transparent !border-0 text-[12px]"
-                imageMap={previewImageMap}
-              />
-            </div>
+            (() => {
+              const combinedImageMap: Record<string, string> = { ...previewImageMap };
+              let figIdx = 0;
+              const previewMarkdown = resultText
+                .replace(/\r\n/g, '\n')
+                .replace(/\$\s+([^$\n]+?)\s+\$/g, '$$$1$$')
+                .split('\n')
+                .map((line) => {
+                  if (
+                    /^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:\s*([^\]]+)\]\s*$/i.test(
+                      line
+                    )
+                  ) {
+                    const fig = renderedFigures[figIdx];
+                    figIdx += 1;
+                    if (fig) {
+                      combinedImageMap[fig.id] = fig.dataUrl;
+                      return `\n\n![${fig.expr}](${fig.id})\n\n`;
+                    }
+                  }
+                  return line;
+                })
+                .join('\n');
+
+              return (
+                <div className="max-h-96 overflow-y-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
+                  <MathJaxRenderer
+                    content={previewMarkdown}
+                    inline={false}
+                    className="!my-0 !p-0 !bg-transparent !border-0 text-[12px]"
+                    imageMap={combinedImageMap}
+                  />
+                </div>
+              );
+            })()
           ) : (
             <textarea
               value={resultText}
@@ -784,37 +843,6 @@ export default function WorksheetBuilderPanel({
             </button>
           </div>
         </div>
-      )}
-
-      {croppingImage && (
-        <ImageCropModal
-          imageUrl={croppingImage.dataUrl}
-          imageLabel={croppingImage.label}
-          onClose={() => setCroppingImage(null)}
-          onApply={(croppedDataUrl, mode) => {
-            if (mode === 'replace') {
-              setLessonImages((prev) =>
-                prev.map((item) =>
-                  item.id === croppingImage.id
-                    ? { ...item, dataUrl: croppedDataUrl, label: `${item.label} (đã cắt)` }
-                    : item
-                )
-              );
-              onToast(`Đã cắt và cập nhật ${croppingImage.tag}!`, 'success');
-            } else {
-              const newIdx = lessonImages.length + 1;
-              const newImg: ExtractedLessonImage = {
-                id: `image_${newIdx}`,
-                tag: `[HÌNH_${newIdx}]`,
-                dataUrl: croppedDataUrl,
-                label: `Hình cắt ${newIdx}`,
-              };
-              setLessonImages((prev) => [...prev, newImg]);
-              onToast(`Đã thêm ảnh cắt mới ${newImg.tag}!`, 'success');
-            }
-            setCroppingImage(null);
-          }}
-        />
       )}
     </div>
   );
