@@ -36,6 +36,7 @@ import {
 } from '../utils/bbtEngine';
 import {
   GraphConfig,
+  GraphLabelHitbox,
   renderGraphToCanvas
 } from '../utils/functionGraphEngine';
 import { cropCanvasWithMargin } from '../utils/wordAutoCropExport';
@@ -85,6 +86,20 @@ export default function WordAddinApp() {
     yMin: -5,
     yMax: 5,
   });
+  const [labelHitboxes, setLabelHitboxes] = useState<GraphLabelHitbox[]>([]);
+  const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
+  const [originOffset, setOriginOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [axisLabelXOffset, setAxisLabelXOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [axisLabelYOffset, setAxisLabelYOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [oxLabelOffsets, setOxLabelOffsets] = useState<Record<string, { offsetX?: number; offsetY?: number }>>({});
+  const [oyLabelOffsets, setOyLabelOffsets] = useState<Record<string, { offsetX?: number; offsetY?: number }>>({});
+  const [dragState, setDragState] = useState<{
+    active: boolean;
+    hitbox: GraphLabelHitbox;
+    startMouseX: number;
+    startMouseY: number;
+    initialOffset: { x: number; y: number };
+  } | null>(null);
   const [curveColor, setCurveColor] = useState<string>('#000000');
   const [showExtremaDots, setShowExtremaDots] = useState<boolean>(false);
   const [isBoldLabels, setIsBoldLabels] = useState<boolean>(true);
@@ -175,6 +190,11 @@ export default function WordAddinApp() {
       isBoldLabels,
       isItalic: isItalicLabels,
       fontSizeScale: fontSize / 12,
+      originOffset,
+      axisLabelXOffset,
+      axisLabelYOffset,
+      oxLabelOffsets,
+      oyLabelOffsets,
     };
   };
 
@@ -216,11 +236,14 @@ export default function WordAddinApp() {
       const fontFamily = fontChoice === 'latex' ? MATH_FONT_FAMILIES.latex : MATH_FONT_FAMILIES.times;
       const config = buildGraphConfig(expression || 'x^3 - 3x + 2');
 
-      renderGraphToCanvas(config, graphCanvasRef.current, 2.4, {
+      const res = renderGraphToCanvas(config, graphCanvasRef.current, 2.4, {
         width: 420,
         height: 360,
         fontFamily,
       });
+      if (res && res.hitboxes) {
+        setLabelHitboxes(res.hitboxes);
+      }
     } catch (err: any) {
       setRenderError(err?.message || 'Không thể phân tích biểu thức hàm số.');
     }
@@ -240,6 +263,11 @@ export default function WordAddinApp() {
     fontChoice,
     fontSize,
     strokeChoice,
+    originOffset,
+    axisLabelXOffset,
+    axisLabelYOffset,
+    oxLabelOffsets,
+    oyLabelOffsets,
   ]);
 
   // Vẽ lại Bảng biến thiên khi tham số thay đổi
@@ -341,6 +369,116 @@ export default function WordAddinApp() {
     }
     const cropped = await cropCanvasWithMargin(targetCanvas, 24, 300);
     return cropped.blob;
+  };
+
+  // Kéo thả chữ (O, x, y) và các số trên đồ thị Oxy
+  const getGraphCanvasCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = graphCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = 420 / (rect.width || 420);
+    const scaleY = 360 / (rect.height || 360);
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
+    };
+  };
+
+  const handleGraphPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { x, y } = getGraphCanvasCoords(e);
+    const hit = labelHitboxes.find(
+      (h) => x >= h.x - 6 && x <= h.x + h.width + 6 && y >= h.y - 6 && y <= h.y + h.height + 6
+    );
+    if (!hit) return;
+
+    try {
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
+
+    let initialOffset = { x: 0, y: 0 };
+    if (hit.type === 'origin') {
+      initialOffset = { x: originOffset.x, y: originOffset.y };
+    } else if (hit.type === 'ox') {
+      const custom = oxLabelOffsets[hit.text];
+      initialOffset = { x: custom?.offsetX ?? 0, y: custom?.offsetY ?? 0 };
+    } else if (hit.type === 'oy') {
+      const custom = oyLabelOffsets[hit.text];
+      initialOffset = { x: custom?.offsetX ?? 0, y: custom?.offsetY ?? 0 };
+    } else if (hit.type === 'axis_x') {
+      initialOffset = { x: axisLabelXOffset.x, y: axisLabelXOffset.y };
+    } else if (hit.type === 'axis_y') {
+      initialOffset = { x: axisLabelYOffset.x, y: axisLabelYOffset.y };
+    }
+
+    setDragState({
+      active: true,
+      hitbox: hit,
+      startMouseX: x,
+      startMouseY: y,
+      initialOffset,
+    });
+  };
+
+  const handleGraphPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const { x, y } = getGraphCanvasCoords(e);
+    if (!dragState?.active) {
+      const hit = labelHitboxes.find(
+        (h) => x >= h.x - 6 && x <= h.x + h.width + 6 && y >= h.y - 6 && y <= h.y + h.height + 6
+      );
+      setHoveredLabelId(hit ? hit.id : null);
+      return;
+    }
+
+    const dx = Math.round(x - dragState.startMouseX);
+    const dy = Math.round(y - dragState.startMouseY);
+    const nextX = dragState.initialOffset.x + dx;
+    const nextY = dragState.initialOffset.y + dy;
+    const hit = dragState.hitbox;
+
+    if (hit.type === 'origin') {
+      setOriginOffset({ x: nextX, y: nextY });
+    } else if (hit.type === 'ox') {
+      setOxLabelOffsets((prev) => ({
+        ...prev,
+        [hit.text]: { ...prev[hit.text], offsetX: nextX, offsetY: nextY },
+      }));
+    } else if (hit.type === 'oy') {
+      setOyLabelOffsets((prev) => ({
+        ...prev,
+        [hit.text]: { ...prev[hit.text], offsetX: nextX, offsetY: nextY },
+      }));
+    } else if (hit.type === 'axis_x') {
+      setAxisLabelXOffset({ x: nextX, y: nextY });
+    } else if (hit.type === 'axis_y') {
+      setAxisLabelYOffset({ x: nextX, y: nextY });
+    }
+  };
+
+  const handleGraphPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragState?.active) {
+      try {
+        (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {}
+      setDragState(null);
+    }
+  };
+
+  const hasCustomLabelOffsets =
+    originOffset.x !== 0 ||
+    originOffset.y !== 0 ||
+    axisLabelXOffset.x !== 0 ||
+    axisLabelXOffset.y !== 0 ||
+    axisLabelYOffset.x !== 0 ||
+    axisLabelYOffset.y !== 0 ||
+    Object.keys(oxLabelOffsets).length > 0 ||
+    Object.keys(oyLabelOffsets).length > 0;
+
+  const resetLabelOffsets = () => {
+    setOriginOffset({ x: 0, y: 0 });
+    setAxisLabelXOffset({ x: 0, y: 0 });
+    setAxisLabelYOffset({ x: 0, y: 0 });
+    setOxLabelOffsets({});
+    setOyLabelOffsets({});
   };
 
   // Chèn trực tiếp vào tài liệu Word
@@ -918,10 +1056,35 @@ export default function WordAddinApp() {
               {renderError ? (
                 <div className="text-rose-600 text-[11px] text-center px-3 py-6">{renderError}</div>
               ) : activeTab === 'graph' ? (
-                <canvas
-                  ref={graphCanvasRef}
-                  className="max-w-full h-auto rounded border border-slate-100"
-                />
+                <>
+                  <canvas
+                    ref={graphCanvasRef}
+                    onPointerDown={handleGraphPointerDown}
+                    onPointerMove={handleGraphPointerMove}
+                    onPointerUp={handleGraphPointerUp}
+                    onPointerCancel={handleGraphPointerUp}
+                    onPointerLeave={() => {
+                      if (!dragState?.active) setHoveredLabelId(null);
+                    }}
+                    style={{
+                      cursor: dragState?.active ? 'grabbing' : hoveredLabelId ? 'grab' : 'default',
+                      touchAction: 'none',
+                    }}
+                    className="max-w-full h-auto rounded border border-slate-100"
+                  />
+                  <div className="w-full flex items-center justify-between gap-2 mt-1.5 px-1 text-[10px] text-slate-500">
+                    <span>Kéo trực tiếp chữ (O, x, y) hoặc số trên đồ thị để di chuyển</span>
+                    {hasCustomLabelOffsets && (
+                      <button
+                        type="button"
+                        onClick={resetLabelOffsets}
+                        className="text-[#0d7377] font-semibold hover:underline shrink-0"
+                      >
+                        Đặt lại vị trí
+                      </button>
+                    )}
+                  </div>
+                </>
               ) : (
                 <canvas
                   ref={bbtCanvasRef}
