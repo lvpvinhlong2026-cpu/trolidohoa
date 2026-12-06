@@ -21,7 +21,7 @@ export interface BBTPoint {
 
 export interface BBTData {
   fnDisplay: string;
-  fnType: 'cubic' | 'quartic' | 'rational_1_1' | 'rational_2_1' | 'custom';
+  fnType: 'cubic' | 'quartic' | 'quadratic' | 'rational_1_1' | 'rational_2_1' | 'custom';
   points: BBTPoint[];
   intervals: {
     sign: '+' | '-';
@@ -179,7 +179,7 @@ export function formatNum(n: number): string {
  */
 
 export function analyzeFromCoeffs(
-  type: 'cubic' | 'quartic' | 'rational_1_1' | 'rational_2_1',
+  type: 'cubic' | 'quartic' | 'quadratic' | 'rational_1_1' | 'rational_2_1',
   a: number,
   b: number,
   c: number,
@@ -195,10 +195,19 @@ export function analyzeFromCoeffs(
   if (type === 'quartic') {
     return analyzeQuarticCoeffs(a, b, c);
   }
+  if (type === 'quadratic') {
+    return analyzeQuadraticCoeffs(a, b, c);
+  }
   return analyzeCubicCoeffs(a, b, c, d);
 }
 
 export function formatPolyExpr(type: string, a: number, b: number, c: number, d: number = 0, e: number = 0): string {
+  if (type === 'quadratic') {
+    let s = (a === 1 ? '' : a === -1 ? '-' : a) + 'x^2';
+    if (b !== 0) s += (b > 0 ? ' + ' : ' - ') + (Math.abs(b) === 1 ? '' : Math.abs(b)) + 'x';
+    if (c !== 0) s += (c > 0 ? ' + ' : ' - ') + Math.abs(c);
+    return s;
+  }
   if (type === 'cubic') {
     let s = (a === 1 ? '' : a === -1 ? '-' : a) + 'x^3';
     if (b !== 0) s += (b > 0 ? ' + ' : ' - ') + (Math.abs(b) === 1 ? '' : Math.abs(b)) + 'x^2';
@@ -230,8 +239,45 @@ export function formatPolyExpr(type: string, a: number, b: number, c: number, d:
   return '';
 }
 
+  // Hàm bậc 2 (Parabol): y = ax^2 + bx + c
+  // Đã xử lý ở hàm riêng analyzeQuadraticCoeffs
+
 /**
- * 1. Hàm bậc 3: y = ax^3 + bx^2 + cx + d
+ * 1. Hàm bậc 2 (Parabol): y = ax^2 + bx + c
+ */
+export function analyzeQuadraticCoeffs(a: number, b: number, c: number): BBTData {
+  if (Math.abs(a) < 1e-9) a = 1;
+  const expr = formatPolyExpr('quadratic', a, b, c);
+  const x0 = -b / (2 * a);
+  const y0 = a * x0 * x0 + b * x0 + c;
+
+  if (a > 0) {
+    return {
+      fnDisplay: expr,
+      fnType: 'quadratic',
+      points: [
+        { xLabel: '-∞', yPrimeSymbol: '', yValue: '+∞', yPos: 'top' },
+        { xLabel: formatNum(x0), yPrimeSymbol: '0', yValue: formatNum(y0), yPos: 'bottom' },
+        { xLabel: '+∞', yPrimeSymbol: '', yValue: '+∞', yPos: 'top' },
+      ],
+      intervals: [{ sign: '-' }, { sign: '+' }],
+    };
+  }
+
+  return {
+    fnDisplay: expr,
+    fnType: 'quadratic',
+    points: [
+      { xLabel: '-∞', yPrimeSymbol: '', yValue: '-∞', yPos: 'bottom' },
+      { xLabel: formatNum(x0), yPrimeSymbol: '0', yValue: formatNum(y0), yPos: 'top' },
+      { xLabel: '+∞', yPrimeSymbol: '', yValue: '-∞', yPos: 'bottom' },
+    ],
+    intervals: [{ sign: '+' }, { sign: '-' }],
+  };
+}
+
+/**
+ * 2. Hàm bậc 3: y = ax^3 + bx^2 + cx + d
  */
 
 export function analyzeCubicCoeffs(a: number, b: number, c: number, d: number): BBTData {
@@ -519,19 +565,118 @@ export interface IntervalAnalysisResult {
   minMax: IntervalMinMaxInfo;
 }
 
+function normalizeExprInput(input: string): string {
+  let clean = (input || '')
+    .trim()
+    .replace(/\$/g, '')
+    .replace(/\\left|\\right/g, '');
+  for (let i = 0; i < 4; i++) {
+    const next = clean.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '($1)/($2)');
+    if (next === clean) break;
+    clean = next;
+  }
+  return clean
+    .replace(/[−–—]/g, '-')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/⁴/g, '^4')
+    .replace(/[×·*]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/^(?:y|[fgh]\(x\))=/i, '');
+}
+
+function parseNumberOrFraction(raw: string): number {
+  if (!raw) return 0;
+  let s = raw.trim();
+  if (s.startsWith('-(') && s.endsWith(')')) {
+    s = '-' + s.slice(2, -1);
+  } else if (s.startsWith('+(') && s.endsWith(')')) {
+    s = s.slice(2, -1);
+  }
+  s = s.replace(/^\((.+)\)$/, '$1').trim();
+  if (!s) return 0;
+  if (s.includes('/')) {
+    const [numStr, denStr] = s.split('/');
+    const n = parseFloat(numStr);
+    const d = parseFloat(denStr);
+    return !isNaN(n) && !isNaN(d) && d !== 0 ? n / d : 0;
+  }
+  const num = parseFloat(s);
+  return isNaN(num) ? 0 : num;
+}
+
+function parsePolynomialTerms(poly: string): {
+  c4: number;
+  c3: number;
+  c2: number;
+  c1: number;
+  c0: number;
+} {
+  let c4 = 0;
+  let c3 = 0;
+  let c2 = 0;
+  let c1 = 0;
+  let c0 = 0;
+  if (!poly) return { c4, c3, c2, c1, c0 };
+
+  const terms: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const ch = poly[i];
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+    } else if ((ch === '+' || ch === '-') && depth === 0 && i > start) {
+      const prev = poly[i - 1];
+      if (prev !== '^' && prev !== '/') {
+        terms.push(poly.slice(start, i));
+        start = i;
+      }
+    }
+  }
+  terms.push(poly.slice(start));
+
+  for (const rawTerm of terms) {
+    if (!rawTerm) continue;
+    const term = rawTerm.replace(
+      /^([+-]?\d*\.?\d*)x(\^?[234])?\/(\d+\.?\d*)$/i,
+      (_m, coef, pow, den) => {
+        const c = coef === '' || coef === '+' ? '1' : coef === '-' ? '-1' : coef;
+        return `(${c}/${den})x${pow ?? ''}`;
+      }
+    );
+
+    if (/x\^?4$/i.test(term)) {
+      c4 += parseCoeff(term, 'x\\^?4');
+    } else if (/x\^?3$/i.test(term)) {
+      c3 += parseCoeff(term, 'x\\^?3');
+    } else if (/x\^?2$/i.test(term)) {
+      c2 += parseCoeff(term, 'x\\^?2');
+    } else if (/x$/i.test(term)) {
+      c1 += parseCoeff(term, 'x');
+    } else {
+      c0 += parseNumberOrFraction(term);
+    }
+  }
+
+  return { c4, c3, c2, c1, c0 };
+}
+
 /**
  * Trích xuất hệ số hàm số từ chuỗi biểu thức f(x)
  */
 
 export function parseFunctionCoeffs(input: string): {
-  type: 'cubic' | 'quartic' | 'rational_1_1' | 'rational_2_1';
+  type: 'cubic' | 'quartic' | 'quadratic' | 'rational_1_1' | 'rational_2_1';
   a: number;
   b: number;
   c: number;
   d: number;
   e: number;
 } {
-  const clean = input.replace(/\s+/g, '').replace(/\*/g, '').replace(/^y=/, '');
+  const clean = normalizeExprInput(input);
 
   // Kiểm tra nếu là hàm phân thức P(x)/Q(x) có chứa x ở mẫu số
   const parensMatch = clean.match(/^\((.+)\)\/\((.+)\)$/);
@@ -557,59 +702,46 @@ export function parseFunctionCoeffs(input: string): {
   }
 
   if (isRational) {
-    if (numPart.includes('x^2') || numPart.includes('x2')) {
-      // Phân thức bậc 2/1: (ax^2+bx+c)/(dx+e)
-      let a = 1, b = 0, c = 0, d = 1, e = 0;
-      const aM = numPart.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x\^?2/i);
-      if (aM) a = parseCoeff(aM[0], 'x\\^?2');
-      const bM = numPart.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x(?!\^)/i);
-      if (bM) b = parseCoeff(bM[0], 'x');
-      c = parseConstant(numPart.replace(/x\^?2.*$/, ''));
-      if (numPart.match(/([+-]?(?:\d+\.?\d*|\d*\.?\d+)(?:\/\d+)?)$/)) {
-        c = parseConstant(numPart);
-      }
-
-      const dM = denPart.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x/i);
-      if (dM) d = parseCoeff(dM[0], 'x');
-      e = parseConstant(denPart);
-
-      return { type: 'rational_2_1', a, b, c, d, e };
-    } else {
-      // Phân thức bậc 1/1: (ax+b)/(cx+d)
-      let a = 1, b = 0, c = 1, d = 0;
-      const aM = numPart.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x/i);
-      if (aM) a = parseCoeff(aM[0], 'x');
-      b = parseConstant(numPart);
-
-      const cM = denPart.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x/i);
-      if (cM) c = parseCoeff(cM[0], 'x');
-      d = parseConstant(denPart);
-
-      return { type: 'rational_1_1', a, b, c, d, e: 0 };
+    const num = parsePolynomialTerms(numPart);
+    const den = parsePolynomialTerms(denPart);
+    if (Math.abs(num.c2) > 1e-9) {
+      return {
+        type: 'rational_2_1',
+        a: num.c2,
+        b: num.c1,
+        c: num.c0,
+        d: den.c1 || 1,
+        e: den.c0,
+      };
     }
+    return {
+      type: 'rational_1_1',
+      a: num.c1,
+      b: num.c0,
+      c: den.c1 || 1,
+      d: den.c0,
+      e: 0,
+    };
   }
 
+  const p = parsePolynomialTerms(clean);
+
   // Hàm bậc 4 trùng phương: ax^4 + bx^2 + c
-  if (clean.includes('x^4') || clean.includes('x4')) {
-    let a = 1, b = -2, c = 0;
-    const aM = clean.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x\^?4/i);
-    if (aM) a = parseCoeff(aM[0], 'x\\^?4');
-    const bM = clean.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x\^?2/i);
-    if (bM) b = parseCoeff(bM[0], 'x\\^?2');
-    c = parseConstant(clean);
-    return { type: 'quartic', a, b, c, d: 0, e: 0 };
+  if (Math.abs(p.c4) > 1e-9) {
+    return { type: 'quartic', a: p.c4, b: p.c2, c: p.c0, d: 0, e: 0 };
   }
 
   // Hàm bậc 3: ax^3 + bx^2 + cx + d
-  let a = 1, b = 0, c = 0, d = 0;
-  const aM = clean.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x\^?3/i);
-  if (aM) a = parseCoeff(aM[0], 'x\\^?3');
-  const bM = clean.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x\^?2/i);
-  if (bM) b = parseCoeff(bM[0], 'x\\^?2');
-  const cM = clean.match(/([+-]?(?:\(?\d+\.?\d*(?:\/\d+)?\)?|\(?\d*\.?\d+(?:\/\d+)?\)?)?)x(?!\^)/i);
-  if (cM) c = parseCoeff(cM[0], 'x');
-  d = parseConstant(clean);
-  return { type: 'cubic', a, b, c, d, e: 0 };
+  if (Math.abs(p.c3) > 1e-9) {
+    return { type: 'cubic', a: p.c3, b: p.c2, c: p.c1, d: p.c0, e: 0 };
+  }
+
+  // Hàm bậc 2 (Parabol): ax^2 + bx + c
+  if (Math.abs(p.c2) > 1e-9) {
+    return { type: 'quadratic', a: p.c2, b: p.c1, c: p.c0, d: 0, e: 0 };
+  }
+
+  return { type: 'cubic', a: 1, b: 0, c: 0, d: 0, e: 0 };
 }
 
 /**
@@ -627,7 +759,7 @@ export function analyzeFunction(input: string): BBTData {
  */
 
 export function analyzeFromCoeffsOnInterval(
-  type: 'cubic' | 'quartic' | 'rational_1_1' | 'rational_2_1',
+  type: 'cubic' | 'quartic' | 'quadratic' | 'rational_1_1' | 'rational_2_1',
   a: number,
   b: number,
   c: number,
@@ -649,7 +781,12 @@ export function analyzeFromCoeffsOnInterval(
   let asymptoteX: number | null = null;
   const expr = formatPolyExpr(type, a, b, c, d, e);
 
-  if (type === 'cubic') {
+  if (type === 'quadratic') {
+    if (Math.abs(a) < 1e-9) a = 1;
+    f = (x: number) => a * x * x + b * x + c;
+    fPrime = (x: number) => 2 * a * x + b;
+    roots.push(-b / (2 * a));
+  } else if (type === 'cubic') {
     if (a === 0) a = 1;
     f = (x: number) => a * x * x * x + b * x * x + c * x + d;
     fPrime = (x: number) => 3 * a * x * x + 2 * b * x + c;
@@ -867,17 +1004,15 @@ export function analyzeFunctionOnInterval(input: string, intervalA: number, inte
 export function parseCoeff(term: string, varPattern: string): number {
   if (!term) return 0;
   let t = term.replace(new RegExp(varPattern, 'i'), '').trim();
+  if (t.startsWith('-(') && t.endsWith(')')) {
+    t = '-' + t.slice(2, -1);
+  } else if (t.startsWith('+(') && t.endsWith(')')) {
+    t = t.slice(2, -1);
+  }
   t = t.replace(/^\((.+)\)$/, '$1').trim();
   if (t === '' || t === '+') return 1;
   if (t === '-') return -1;
-  if (t.includes('/')) {
-    const parts = t.split('/');
-    const n = parseFloat(parts[0]);
-    const d = parseFloat(parts[1]);
-    if (!isNaN(n) && !isNaN(d) && d !== 0) return n / d;
-  }
-  const num = parseFloat(t);
-  return isNaN(num) ? 0 : num;
+  return parseNumberOrFraction(t);
 }
 
 /**

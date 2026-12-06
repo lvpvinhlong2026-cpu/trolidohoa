@@ -4,6 +4,7 @@ import {
   extractEmbeddedImagesFromPdf,
   renderPdfPageToCanvas,
 } from './pdfImageExtractor';
+import { renderParabolicArchAsset } from './aiVisualRenderer';
 
 export interface ExtractedLessonImage {
   id: string; // e.g. 'image_1', 'image_2'
@@ -730,6 +731,25 @@ export async function resolveAiAutoCrops(
         tag: newTag,
         dataUrl: pngUrl,
         label: `Hình vẽ hình học ${nextNum}`,
+      });
+      textWithSvgReplaced = textWithSvgReplaced.replace(match[0], `\n${newTag}\n`);
+    }
+  }
+
+  // 1b. Xử lý thẻ [VẼ_CỔNG_PARABOL: ...] cho các bài toán thực tế cổng/vòm parabol chuẩn toán học 300 DPI
+  const parabolicArchRegex =
+    /\[(?:VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:\s*([^\]]+)\]/gi;
+  const archMatches = Array.from(textWithSvgReplaced.matchAll(parabolicArchRegex));
+  for (const match of archMatches) {
+    const asset = await renderParabolicArchAsset(match[1]);
+    if (asset?.dataUrl) {
+      const nextNum = finalImages.length + 1;
+      const newTag = `[HÌNH_${nextNum}]`;
+      finalImages.push({
+        id: `image_${nextNum}`,
+        tag: newTag,
+        dataUrl: asset.dataUrl,
+        label: `Hình cổng parabol ${nextNum}`,
       });
       textWithSvgReplaced = textWithSvgReplaced.replace(match[0], `\n${newTag}\n`);
     }

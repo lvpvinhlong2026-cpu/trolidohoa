@@ -25,12 +25,16 @@ import {
   resolveAiAutoCrops,
 } from '../utils/lessonFileExtractor';
 import { convertLatexToUnicode } from '../utils/examTools';
-import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
+import {
+  renderAiVisualAsset,
+  stripRedundantMarkdownBbt,
+} from '../utils/aiVisualRenderer';
 import {
   DEFAULT_GEMINI_MODELS,
   discoverDirectModels,
   formatFriendlyGeminiError,
   INVALID_LEGACY_MODELS,
+  isFreeTierUnavailableError,
   isQuotaError,
   readStoredApiKeys,
   STORAGE_KEYS_ID,
@@ -319,7 +323,8 @@ export default function WorksheetBuilderPanel({
       '  + TUYỆT ĐỐI SỬ DỤNG SỐ NGUYÊN: Mọi số liệu xuất hiện trên đồ thị, bảng biến thiên và hình vẽ (hệ số hàm số, nghiệm, điểm cực trị, giá trị cực trị, tiệm cận, tọa độ các điểm, độ dài cạnh, số đo góc, nhãn số trên trục tọa độ...) PHẢI TUYỆT ĐỐI LÀ SỐ NGUYÊN (không dùng số thập phân hay phân số lẻ).',
       '  + TUYỆT ĐỐI KHÔNG dùng bảng Markdown (`| x | y\' | y |`) để vẽ bảng biến thiên.',
       '  + Khi cần Bảng biến thiên hoặc Đồ thị của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC đặt 1 dòng riêng với cú pháp đại số thuần túy (KHÔNG dùng `\\frac`): `[VẼ_BBT: biểu_thức_f(x)]` hoặc `[VẼ_ĐỒ_THỊ: biểu_thức_f(x)]` (ví dụ: `[VẼ_BBT: x^3 - 3x^2 + 2]`, `[VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)]`).',
-      '  + Khi cần hình vẽ Hình học (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG chuẩn trên nền trắng đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất `stroke-dasharray="5,4"`, tên đỉnh `<text>` cỡ 14px đặt lệch ra ngoài ít nhất 10px không đè nét vẽ. TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến như để 3 điểm S, A, B thẳng hàng hay tam giác thường thành cân/vuông/đều; phải chọn phối cảnh 3D tách biệt các cạnh, vd đáy A(95,120), D(275,120), B(45,190), C(225,190), S(135,28), và tính toán chính xác tọa độ toán học cho trung điểm, trọng tâm, giao điểm trước khi xuất SVG).',
+      '  + Nếu bài toán thực tế về cổng / vòm parabol (cổng chào, giàn giáo, khung cửa, xe tải đi qua hầm...), TUYỆT ĐỐI KHÔNG tự viết `<svg>` bằng tay mà BẮT BUỘC đặt 1 dòng riêng: `[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]` (hoặc `pointDist=1 | pointHeight=3 | labels=A,B,M | unit=m`) để hệ thống tự giải phương trình và vẽ chính xác 100%. Khi `CD > 0`, viết "chạm vào thành cổng parabol" (không viết "chạm đỉnh parabol").',
+      '  + Khi cần hình vẽ Hình học khác (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG đen trắng chuẩn trên nền trắng đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất `stroke-dasharray="5,4"`, không tô màu đỏ/xanh lòe loẹt, tên đỉnh `<text>` cỡ 14px đặt lệch ra ngoài ít nhất 10px không đè nét vẽ. Với đường cong `M x1 y1 Q x0 yc x2 y2` thì `yc = 2*y_đỉnh - y1`. TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến như để 3 điểm S, A, B thẳng hàng hay tam giác thường thành cân/vuông/đều; phải chọn phối cảnh 3D tách biệt các cạnh, vd đáy A(95,120), D(275,120), B(45,190), C(225,190), S(135,28), và tính toán chính xác tọa độ toán học cho trung điểm, trọng tâm, giao điểm trước khi xuất SVG).',
       imageList
         ? `- TỰ ĐỘNG CẮT HÌNH ẢNH CẦN THIẾT TỪ TÀI LIỆU ĐÃ TẢI LÊN (Hiện có: ${imageList}):\n` +
           '  + Nếu ảnh đính kèm là cả trang sách giáo khoa / trang PDF hoặc chứa nhiều hình lẫn chữ, TUYỆT ĐỐI KHÔNG chèn nguyên cả trang (không viết [HÌNH_1]).\n' +
@@ -449,6 +454,13 @@ export default function WorksheetBuilderPanel({
                     // ignore
                   }
                 }
+              } else if (
+                r.status === 401 ||
+                r.status === 403 ||
+                /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg) ||
+                isFreeTierUnavailableError(errMsg)
+              ) {
+                deadKeys.add(key);
               } else if (r.status === 429 || isQuotaError(errMsg)) {
                 if (cachedModel === model) {
                   try {
@@ -457,12 +469,6 @@ export default function WorksheetBuilderPanel({
                     // ignore
                   }
                 }
-              } else if (
-                r.status === 401 ||
-                r.status === 403 ||
-                /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
-              ) {
-                deadKeys.add(key);
               }
               break;
             }
@@ -561,6 +567,13 @@ export default function WorksheetBuilderPanel({
                   // ignore
                 }
               }
+            } else if (
+              rFallback.status === 401 ||
+              rFallback.status === 403 ||
+              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg) ||
+              isFreeTierUnavailableError(errMsg)
+            ) {
+              deadKeys.add(key);
             } else if (rFallback.status === 429 || isQuotaError(errMsg)) {
               if (cachedModel === model) {
                 try {
@@ -569,12 +582,6 @@ export default function WorksheetBuilderPanel({
                   // ignore
                 }
               }
-            } else if (
-              rFallback.status === 401 ||
-              rFallback.status === 403 ||
-              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
-            ) {
-              deadKeys.add(key);
             }
             break;
           } catch (e: any) {
@@ -647,7 +654,7 @@ export default function WorksheetBuilderPanel({
     }, 1000);
 
     const finalizeResult = async (rawAiText: string) => {
-      const normalized = expandDottedLines(rawAiText);
+      const normalized = stripRedundantMarkdownBbt(expandDottedLines(rawAiText));
       const resolved = await resolveAiAutoCrops(normalized, lessonImages);
       setResultText(resolved.processedText);
       setWorksheetImages(resolved.finalImages);

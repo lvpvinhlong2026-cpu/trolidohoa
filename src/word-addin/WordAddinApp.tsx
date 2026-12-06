@@ -158,6 +158,8 @@ export default function WordAddinApp() {
       graphType = 'rational_2_1';
     } else if (parsed.type === 'quartic') {
       graphType = 'quartic';
+    } else if (parsed.type === 'quadratic') {
+      graphType = 'quadratic';
     } else if (parsed.type === 'cubic' && Math.abs(parsed.a) < 1e-9 && Math.abs(parsed.b) > 1e-9) {
       graphType = 'quadratic';
       a = parsed.b;

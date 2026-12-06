@@ -19,7 +19,10 @@ import {
   Crop,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
-import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
+import {
+  renderAiVisualAsset,
+  stripRedundantMarkdownBbt,
+} from '../utils/aiVisualRenderer';
 import {
   extractLessonFromFile,
   ExtractedLessonImage,
@@ -32,6 +35,7 @@ import {
   discoverDirectModels,
   formatFriendlyGeminiError,
   INVALID_LEGACY_MODELS,
+  isFreeTierUnavailableError,
   isQuotaError,
   readStoredApiKeys,
   STORAGE_KEYS_ID,
@@ -353,7 +357,12 @@ export default function AiAssistantPanel({
     const drawInstruction = autoDrawGraphs
       ? `\n- TỰ ĐỘNG VẼ HÌNH MINH HỌA (QUAN TRỌNG):` +
         `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
-        `\n  + Nếu câu hỏi là Hình học (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG BẮT BUỘC:\n     - Nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất \`stroke-dasharray="5,4"\`, tên đỉnh \`<text>\` cỡ 14px màu \`#111827\` đặt lệch ra ngoài ít nhất 10px, không đè lên nét vẽ hay đè lên nhau.\n     - TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến: không bao giờ để 3 điểm không thẳng hàng bị vẽ gần thẳng hàng trên hình chiếu 2D (vd: trong hình chóp S.ABCD tuyệt đối không để S, A, B hay S, C, D thẳng hàng khiến SA trùng SB hoặc trung điểm M của SB đè lên A). Phải chọn góc nhìn phối cảnh 3D chuẩn tách biệt mọi cạnh bên, ví dụ đáy hình bình hành A(95,120), D(275,120), B(45,190), C(225,190) và đỉnh S(135,28). Với tam giác thường không vẽ thành tam giác cân/vuông/đều nếu đề không cho.\n     - TÍNH TOÁN CHÍNH XÁC TỌA ĐỘ TOÁN HỌC cho trung điểm M=(S+B)/2, trọng tâm, giao điểm, đường song song/vuông góc trước khi xuất tọa độ SVG, không ước lượng bừa.)`
+        `\n  + KHI ĐÃ DÙNG THẺ [VẼ_BBT: ...] thì TUYỆT ĐỐI KHÔNG tự vẽ thêm bảng biến thiên bằng bảng Markdown (\`| x | y' | y |\`), ký tự mũi tên (\`↗\`, \`↘\`, \`\\nearrow\`, \`\\searrow\`) hay mảng LaTeX (\`\\begin{array}\`) — hệ thống sẽ tự vẽ ảnh bảng biến thiên 300 DPI thay thế ngay tại dòng thẻ [VẼ_BBT: ...].` +
+        `\n  + NẾU CÂU HỎI LÀ BÀI TOÁN THỰC TẾ CỔNG / VÒM PARABOL (cổng chào, giàn giáo, khung cửa, xe tải đi qua hầm, cầu parabol...): TUYỆT ĐỐI KHÔNG tự viết \`<svg>\` bằng tay! BẮT BUỘC dùng 1 dòng thẻ riêng ngay dưới đề bài để hệ thống tự tính tọa độ toán học chính xác 100% và vẽ ảnh 300 DPI:\n` +
+        `    - Dạng hình chữ nhật nội tiếp (biết bề rộng cổng $AB$ và kích thước giàn giáo/khung cửa $CD, h$, hỏi chiều cao cổng hoặc chiều cao khung): \`[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]\` (hoặc nếu cho chiều cao cổng $H=4.5$ và bề rộng $CD=3$, hỏi chiều cao khung thì ghi \`height=4.5 | innerWidth=3 | innerHeight=?\`).\n` +
+        `    - Dạng cho điểm đo trên vòm cách chân cổng 1 đoạn $d$ và cao $h_M$: \`[VẼ_CỔNG_PARABOL: width=8 | height=? | pointDist=1 | pointHeight=3 | labels=A,B,M | unit=m]\`.\n` +
+        `    - CHÚ Ý DIỄN ĐẠT TOÁN HỌC CHUẨN: Nếu giàn giáo/khung cửa có bề rộng $CD > 0$, hai góc trên của giàn giáo tiếp xúc với hai bên nhánh parabol thì PHẢI viết "hai đỉnh/góc trên của giàn giáo vừa chạm vào thành cổng parabol" (TUYỆT ĐỐI KHÔNG viết "vừa vặn chạm đỉnh của parabol" vì đỉnh parabol là điểm cao nhất duy nhất ở chính giữa $x=0$).` +
+        `\n  + Nếu câu hỏi là Hình học phẳng hoặc không gian khác (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG BẮT BUỘC:\n     - CHỈ dùng màu đen trắng chuẩn đề thi (\`#111827\` / \`#000000\`, nền trắng, KHÔNG tô chấm đỏ/xanh lòe loẹt). Nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất \`stroke-dasharray="5,4"\`, tên đỉnh \`<text>\` cỡ 14px màu \`#111827\` đặt lệch ra ngoài ít nhất 10px, không đè lên nét vẽ hay đè lên nhau.\n     - LƯU Ý ĐƯỜNG CONG BÉZIER BẬC 2 (\`M x1 y1 Q x0 yc x2 y2\`): Đỉnh thực của đường cong ở tại \`y_đỉnh = (y1 + yc) / 2\`, KHÔNG PHẢI \`yc\`; muốn đỉnh nằm tại \`y_I\` thì PHẢI đặt \`yc = 2*y_I - y1\` để đường cong đi qua đúng điểm đỉnh đã chấm.\n     - TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến: không bao giờ để 3 điểm không thẳng hàng bị vẽ gần thẳng hàng trên hình chiếu 2D (vd: trong hình chóp S.ABCD tuyệt đối không để S, A, B hay S, C, D thẳng hàng khiến SA trùng SB hoặc trung điểm M của SB đè lên A). Phải chọn góc nhìn phối cảnh 3D chuẩn tách biệt mọi cạnh bên, ví dụ đáy hình bình hành A(95,120), D(275,120), B(45,190), C(225,190) và đỉnh S(135,28). Với tam giác thường không vẽ thành tam giác cân/vuông/đều nếu đề không cho.\n     - TÍNH TOÁN CHÍNH XÁC TỌA ĐỘ TOÁN HỌC cho trung điểm M=(S+B)/2, trọng tâm, giao điểm, đường song song/vuông góc trước khi xuất tọa độ SVG, không ước lượng bừa.)`
       : '';
 
     let formatInstruction = '';
@@ -580,6 +589,13 @@ export default function AiAssistantPanel({
                   // ignore
                 }
               }
+            } else if (
+              r.status === 401 ||
+              r.status === 403 ||
+              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg) ||
+              isFreeTierUnavailableError(errMsg)
+            ) {
+              deadKeys.add(key);
             } else if (r.status === 429 || isQuotaError(errMsg)) {
               if (cachedModel === model) {
                 try {
@@ -588,12 +604,6 @@ export default function AiAssistantPanel({
                   // ignore
                 }
               }
-            } else if (
-              r.status === 401 ||
-              r.status === 403 ||
-              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
-            ) {
-              deadKeys.add(key);
             }
             break;
           } catch (e: any) {
@@ -638,6 +648,14 @@ export default function AiAssistantPanel({
     setIsGenerating(true);
     const fullPrompt = buildSystemPrompt();
 
+    const applyAiResult = async (rawAiText: string) => {
+      const cleanedText = autoDrawGraphs ? stripRedundantMarkdownBbt(rawAiText) : rawAiText;
+      const resolved = await resolveAiAutoCrops(cleanedText, extractedImages);
+      setResultText(resolved.processedText);
+      setExtractedImages(resolved.finalImages);
+      onToast('AI đã tạo xong!', 'success');
+    };
+
     let directAttempted = false;
     let directFailedWithNetwork = false;
     let directQuotaErr = '';
@@ -646,10 +664,7 @@ export default function AiAssistantPanel({
       directAttempted = true;
       try {
         const directText = await callGeminiDirectFallback(fullPrompt);
-        const resolved = await resolveAiAutoCrops(directText, extractedImages);
-        setResultText(resolved.processedText);
-        setExtractedImages(resolved.finalImages);
-        onToast('AI đã tạo xong!', 'success');
+        await applyAiResult(directText);
         setIsGenerating(false);
         return;
       } catch (directErr: any) {
@@ -706,10 +721,7 @@ export default function AiAssistantPanel({
       }
 
       if (res.ok && data?.text) {
-        const resolved = await resolveAiAutoCrops(data.text, extractedImages);
-        setResultText(resolved.processedText);
-        setExtractedImages(resolved.finalImages);
-        onToast('AI đã tạo xong!', 'success');
+        await applyAiResult(data.text);
         return;
       }
 
@@ -719,10 +731,7 @@ export default function AiAssistantPanel({
         (!directAttempted || directFailedWithNetwork)
       ) {
         const directText = await callGeminiDirectFallback(fullPrompt);
-        const resolved = await resolveAiAutoCrops(directText, extractedImages);
-        setResultText(resolved.processedText);
-        setExtractedImages(resolved.finalImages);
-        onToast('AI đã tạo xong!', 'success');
+        await applyAiResult(directText);
         return;
       }
 

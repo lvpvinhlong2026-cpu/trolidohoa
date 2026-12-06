@@ -255,7 +255,7 @@ export default async function handler(req: any, res: any) {
               ) {
                 cachedWorkingModel = null;
               }
-              if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
+              if (/API_KEY_INVALID|key not valid|free tier is not available|project-unavailable|set up billing/i.test(msg)) return 'INVALID_KEY';
               if (/thinking/i.test(msg) && cfg.thinkingConfig) {
                 continue;
               }
@@ -315,7 +315,7 @@ export default async function handler(req: any, res: any) {
               ) {
                 cachedWorkingModel = null;
               }
-              if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
+              if (/API_KEY_INVALID|key not valid|free tier is not available|project-unavailable|set up billing/i.test(msg)) return 'INVALID_KEY';
               if (/thinking/i.test(msg) && cfg.thinkingConfig) {
                 continue;
               }

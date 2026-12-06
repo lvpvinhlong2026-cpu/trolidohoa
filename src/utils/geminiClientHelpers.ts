@@ -34,10 +34,20 @@ export function readStoredApiKeys(): string {
 }
 
 /**
- * Kiểm tra xem thông báo lỗi có phải do hết quota / giới hạn tốc độ (HTTP 429) hay không.
+ * Kiểm tra xem API Key thuộc Google Cloud Project không hỗ trợ Free Tier.
+ */
+export function isFreeTierUnavailableError(msg: string): boolean {
+  return /free tier is not available|project-unavailable|set up billing/i.test(msg);
+}
+
+/**
+ * Kiểm tra xem thông báo lỗi có phải do hết quota / giới hạn tốc độ (HTTP 429) hoặc project chưa mở Free Tier.
  */
 export function isQuotaError(msg: string): boolean {
-  return /(?:quota|rate limit|exceeded|resource_exhausted|\b429\b)/i.test(msg);
+  return (
+    /(?:quota|rate limit|exceeded|resource_exhausted|\b429\b)/i.test(msg) ||
+    isFreeTierUnavailableError(msg)
+  );
 }
 
 /**
@@ -63,6 +73,14 @@ export function formatRetryWaitVietnamese(raw: string): string | null {
  * Chuẩn hóa thông báo lỗi Gemini thân thiện cho người dùng, gắn cờ quota để hiển thị nút nhập key dự phòng.
  */
 export function formatFriendlyGeminiError(raw: string): { message: string; isQuota: boolean } {
+  if (isFreeTierUnavailableError(raw)) {
+    return {
+      isQuota: true,
+      message:
+        'API Key hiện tại thuộc Google Cloud Project chưa được bật gói miễn phí (Free Tier is not available for this project). ' +
+        'Vui lòng bấm "Lấy API Key miễn phí" để tạo Key ở tài khoản/project Google AI Studio mới (hoặc bật Billing), rồi dán vào ô "API Key".',
+    };
+  }
   if (isQuotaError(raw)) {
     const wait = formatRetryWaitVietnamese(raw);
     const waitNote = wait ? ` — dự kiến hồi lại sau khoảng ${wait}` : '';

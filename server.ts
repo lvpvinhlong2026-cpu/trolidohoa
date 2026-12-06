@@ -379,7 +379,7 @@ async function startServer() {
                   delete workingModelCache[currentKey];
                 }
                 allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-                if (/API_KEY_INVALID|key not valid/i.test(msg)) {
+                if (/API_KEY_INVALID|key not valid|free tier is not available|project-unavailable|set up billing/i.test(msg)) {
                   return 'INVALID_KEY';
                 }
                 if (/thinking/i.test(msg) && cfg.thinkingConfig) {
@@ -473,7 +473,7 @@ async function startServer() {
                   delete workingModelCache[currentKey];
                 }
                 allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-                if (/API_KEY_INVALID|key not valid/i.test(msg)) {
+                if (/API_KEY_INVALID|key not valid|free tier is not available|project-unavailable|set up billing/i.test(msg)) {
                   return null;
                 }
                 if (/thinking/i.test(msg) && cfg.thinkingConfig) {

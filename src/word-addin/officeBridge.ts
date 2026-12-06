@@ -7,6 +7,10 @@ import {
   buildWordParagraphOoxml,
 } from '../utils/latexToOoxml';
 import { convertLatexToUnicode } from '../utils/examTools';
+import {
+  renderParabolicArchAsset,
+  stripRedundantMarkdownBbt,
+} from '../utils/aiVisualRenderer';
 
 declare global {
   interface Window {
@@ -434,7 +438,8 @@ export async function insertAiContentIntoWord(
 
   // Tách các khối [VẼ_HÌNH: <svg>...</svg>] nhiều dòng thành placeholder 1 dòng để chèn ảnh vào Word
   const svgBlocks: string[] = [];
-  const withSvgPlaceholders = rawContent
+  const sanitizedContent = autoDrawGraphs ? stripRedundantMarkdownBbt(rawContent) : rawContent;
+  const withSvgPlaceholders = sanitizedContent
     .replace(/\r\n/g, '\n')
     .replace(/\[(?:VẼ_HÌNH|VE_HINH)\s*:\s*(<svg[\s\S]*?<\/svg>)\s*\]/gi, (_m, svgCode) => {
       const idx = svgBlocks.length;
@@ -559,6 +564,38 @@ export async function insertAiContentIntoWord(
               }
             } catch {
               // Bỏ qua lỗi vẽ hình để không làm mất các câu hỏi phía sau
+            }
+          }
+          continue;
+        }
+
+        // Kiểm tra thẻ vẽ cổng parabol thực tế: [VẼ_CỔNG_PARABOL: ...]
+        const archMatch = line.match(
+          /^\s*\[(?:VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:\s*([^\]]+)\]\s*$/i
+        );
+        if (archMatch) {
+          if (autoDrawGraphs) {
+            try {
+              const asset = await renderParabolicArchAsset(archMatch[1]);
+              if (asset?.blob) {
+                const base64 = await blobToBase64(asset.blob);
+                const imgPara = cursor.insertParagraph('', window.Word.InsertLocation.after);
+                imgPara.alignment = window.Word.Alignment?.centered ?? 'Centered';
+                imgPara.spaceBefore = 4;
+                imgPara.spaceAfter = 6;
+                const imgRange = imgPara.getRange(window.Word.RangeLocation.start);
+                const pic = imgRange.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.start);
+                if (widthCm > 0) {
+                  pic.lockAspectRatio = true;
+                  pic.width = Math.round(widthCm * 28.3465);
+                }
+                await context.sync();
+                cursor = imgPara.getRange(window.Word.RangeLocation.end);
+                hasInsertedAny = true;
+                imagesInserted += 1;
+              }
+            } catch {
+              // Bỏ qua lỗi render cổng parabol để không làm mất nội dung sau
             }
           }
           continue;
@@ -698,8 +735,9 @@ export async function insertAiContentIntoWord(
   // Fallback trình duyệt: làm sạch thẻ vẽ, cân chỉnh A/B/C/D & sao chép text
   const filteredLines = lines.filter(
     (l) =>
-      !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT)\s*:/i.test(l) &&
-      !/^\s*\[(?:HÌNH|HINH|IMAGE)[_\s]+\d+\]\s*$/i.test(l)
+      !/^\s*\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT|VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:/i.test(
+        l
+      ) && !/^\s*\[(?:HÌNH|HINH|IMAGE)[_\s]+\d+\]\s*$/i.test(l)
   );
   const formattedClipboardLines: string[] = [];
   for (let i = 0; i < filteredLines.length; i++) {
