@@ -491,9 +491,18 @@ export default function AiAssistantPanel({
       parts.push({ inlineData: { mimeType, data } });
     }
 
+    const invalidLegacyModels = new Set([
+      'gemini-3.8-flash',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+    ]);
     let cachedModel = '';
     try {
-      cachedModel = localStorage.getItem(STORAGE_MODEL_ID) || '';
+      const stored = localStorage.getItem(STORAGE_MODEL_ID) || '';
+      cachedModel = invalidLegacyModels.has(stored) ? '' : stored;
+      if (!cachedModel && stored) {
+        localStorage.removeItem(STORAGE_MODEL_ID);
+      }
     } catch {
       // ignore
     }
@@ -505,13 +514,11 @@ export default function AiAssistantPanel({
         'gemini-2.5-flash-lite',
         'gemini-2.0-flash',
         'gemini-3-flash-preview',
-        'gemini-3.8-flash',
-        'gemini-3.5-flash',
       ].filter(Boolean))
     );
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
     const maxOutputTokens = isHeavyTask ? 8192 : 4096;
-    const perReqTimeoutMs = isHeavyTask ? 25000 : 12000;
+    const perReqTimeoutMs = isHeavyTask ? 90000 : 45000;
     const deadModels = new Set<string>();
     const deadKeys = new Set<string>();
     let lastErr = '';
@@ -526,7 +533,7 @@ export default function AiAssistantPanel({
               {
                 temperature: 0.3,
                 maxOutputTokens,
-                thinkingConfig: { thinkingBudget: isHeavyTask ? 512 : 0 },
+                thinkingConfig: { thinkingBudget: 0 },
               },
               { temperature: 0.3, maxOutputTokens },
             ]
@@ -548,7 +555,13 @@ export default function AiAssistantPanel({
               }),
             });
             const json = await r.json();
-            const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+            const resParts = json?.candidates?.[0]?.content?.parts;
+            const text = Array.isArray(resParts)
+              ? resParts
+                  .filter((p: any) => typeof p?.text === 'string' && !p?.thought)
+                  .map((p: any) => p.text)
+                  .join('')
+              : '';
             if (r.ok && text) {
               try {
                 localStorage.setItem(STORAGE_MODEL_ID, model);
@@ -619,8 +632,8 @@ export default function AiAssistantPanel({
       }
     }
 
-    const timeoutMs =
-      taskGroup === 'full_exam' || taskGroup === 'worksheet' ? 60000 : 30000;
+    const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
+    const timeoutMs = isHeavyTask ? 120000 : 60000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -631,10 +644,11 @@ export default function AiAssistantPanel({
         signal: controller.signal,
         body: JSON.stringify({
           prompt: fullPrompt,
-          model: 'gemini-3.8-flash',
+          model: 'gemini-2.5-flash',
           apiKey: apiKeysText.trim() || undefined,
           imageBase64: refImageDataUrl || undefined,
           temperature: 0.3,
+          maxOutputTokens: isHeavyTask ? 8192 : 4096,
         }),
       });
 
@@ -667,7 +681,7 @@ export default function AiAssistantPanel({
     } catch (err: any) {
       const msg =
         err?.name === 'AbortError'
-          ? 'Quá thời gian chờ (30s). Hãy thử lại hoặc giảm số câu.'
+          ? `Quá thời gian chờ (${Math.round(timeoutMs / 1000)}s). Hãy thử lại hoặc giảm số câu.`
           : err?.message || 'Không thể kết nối tới AI.';
       setErrorMsg(msg);
       onToast(msg, 'error');

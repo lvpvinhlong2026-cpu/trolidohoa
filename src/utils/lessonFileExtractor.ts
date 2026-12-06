@@ -21,6 +21,61 @@ export interface ExtractedLessonContent {
 const MAX_TEXT_CHARS = 24000;
 const MAX_IMAGES = 10;
 
+/**
+ * Nén ảnh sang JPEG kích thước hợp lý (mặc định tối đa 1280px, chất lượng 0.78)
+ * trước khi gửi cho Gemini AI để giảm dung lượng payload và tăng tốc xử lý,
+ * trong khi vẫn giữ nguyên ảnh gốc độ phân giải cao để tự động cắt hình.
+ */
+export function compressImageForAi(
+  dataUrl: string,
+  maxDim = 1280,
+  quality = 0.78
+): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      if (!dataUrl || typeof dataUrl !== 'string') {
+        resolve(dataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) {
+            resolve(dataUrl);
+            return;
+          }
+          const scale = Math.max(w, h) > maxDim ? maxDim / Math.max(w, h) : 1;
+          const targetW = Math.max(1, Math.round(w * scale));
+          const targetH = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const compressed = canvas.toDataURL('image/jpeg', quality);
+          resolve(compressed || dataUrl);
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    } catch {
+      resolve(dataUrl);
+    }
+  });
+}
+
 function fileToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
@@ -13,11 +13,13 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Square,
   Upload,
   X,
 } from 'lucide-react';
 import MathJaxRenderer from '../components/MathJaxRenderer';
 import {
+  compressImageForAi,
   extractLessonFromFile,
   ExtractedLessonImage,
   resolveAiAutoCrops,
@@ -28,6 +30,35 @@ import { insertAiContentIntoWord } from './officeBridge';
 
 const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
 const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
+const INVALID_LEGACY_MODELS = new Set([
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+]);
+const DOTTED_LINE =
+  '................................................................................';
+
+function expandDottedLines(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      const m = line.match(/^\s*\[(?:DÒNG_KẺ|DONG_KE)\s*:\s*(\d+)\]\s*$/i);
+      if (!m) return line;
+      const count = Math.max(1, Math.min(15, Number(m[1]) || 4));
+      return Array.from({ length: count }, () => DOTTED_LINE).join('\n');
+    })
+    .join('\n');
+}
+
+function extractGeminiCandidateText(payload: any): string {
+  const parts = payload?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => typeof p?.text === 'string' && !p?.thought)
+    .map((p: any) => p.text)
+    .join('');
+}
 
 const SUBJECT_OPTIONS = [
   'Toán',
@@ -89,6 +120,9 @@ export default function WorksheetBuilderPanel({
   });
 
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [streamedChars, setStreamedChars] = useState<number>(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
   const [renderedFigures, setRenderedFigures] = useState<
@@ -96,6 +130,12 @@ export default function WorksheetBuilderPanel({
   >([]);
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!resultText.trim()) {
@@ -267,8 +307,8 @@ export default function WorksheetBuilderPanel({
       includeHomework
         ? '- **PHẦN III. BÀI TẬP VỀ NHÀ (Học sinh tự luyện)**:\n' +
           `  + Thiết kế sẵn bộ bài tập về nhà phù hợp với tiến trình mức độ (**${levelText}**), đề bài rõ ràng, KHÔNG ghi lời giải sẵn.\n` +
-          '  + Ngay dưới mỗi bài tập (hoặc từng ý a, b, c...), BẮT BUỘC chừa sẵn phần trống để học sinh tự viết lời giải bằng các dòng kẻ chấm (`................................................................................`), mỗi dòng kẻ chấm đặt trên 1 dòng riêng biệt.\n' +
-          '  + AI tự ước lượng số dòng kẻ chấm hợp lý theo độ dài lời giải của từng câu (ví dụ: câu ngắn/Biết chừa 3–4 dòng, câu Hiểu chừa 5–7 dòng, câu Vận dụng/nhiều bước chừa 8–12 dòng).'
+          '  + Ngay dưới mỗi bài tập (hoặc từng ý a, b, c...), BẮT BUỘC chừa sẵn phần trống để học sinh tự viết lời giải bằng thẻ `[DÒNG_KẺ: N]` đặt trên 1 dòng riêng (KHÔNG cần tự gõ nhiều dòng dấu chấm để tiết kiệm dung lượng).\n' +
+          '  + AI tự ước lượng số dòng N hợp lý theo độ dài lời giải của từng câu (ví dụ: câu ngắn/Biết dùng `[DÒNG_KẺ: 3]` hoặc `[DÒNG_KẺ: 4]`, câu Hiểu dùng `[DÒNG_KẺ: 6]`, câu Vận dụng dùng `[DÒNG_KẺ: 9]`).'
         : '',
       '- Mọi công thức toán học đặt trong cặp `$...$` hoặc `$$...$$` theo chuẩn LaTeX (không để khoảng trắng thừa sát dấu `$`).',
       '- TỰ ĐỘNG VẼ BẢNG BIẾN THIÊN, ĐỒ THỊ HÀM SỐ & HÌNH HỌC (QUAN TRỌNG):',
@@ -291,7 +331,12 @@ export default function WorksheetBuilderPanel({
       .join('\n');
   };
 
-  const callGeminiDirect = async (fullPrompt: string): Promise<string> => {
+  const callGeminiDirect = async (
+    fullPrompt: string,
+    compressedImages: string[],
+    outerSignal: AbortSignal,
+    onChunk: (charCount: number) => void
+  ): Promise<string> => {
     const keys = apiKeysText
       .split(/[\n,;]+/)
       .map((k) => k.trim())
@@ -301,16 +346,20 @@ export default function WorksheetBuilderPanel({
     }
 
     const parts: any[] = [{ text: fullPrompt }];
-    for (const img of lessonImages.slice(0, 4)) {
-      const match = img.dataUrl.match(/^data:([^;]+);base64,/);
+    for (const dataUrl of compressedImages) {
+      const match = dataUrl.match(/^data:([^;]+);base64,/);
       const mimeType = match ? match[1] : 'image/jpeg';
-      const data = img.dataUrl.includes(',') ? img.dataUrl.split(',')[1] : img.dataUrl;
+      const data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
       parts.push({ inlineData: { mimeType, data } });
     }
 
     let cachedModel = '';
     try {
-      cachedModel = localStorage.getItem(STORAGE_MODEL_ID) || '';
+      const stored = localStorage.getItem(STORAGE_MODEL_ID) || '';
+      cachedModel = INVALID_LEGACY_MODELS.has(stored) ? '' : stored;
+      if (!cachedModel && stored) {
+        localStorage.removeItem(STORAGE_MODEL_ID);
+      }
     } catch {
       // ignore
     }
@@ -323,8 +372,6 @@ export default function WorksheetBuilderPanel({
           'gemini-2.5-flash-lite',
           'gemini-2.0-flash',
           'gemini-3-flash-preview',
-          'gemini-3.8-flash',
-          'gemini-3.5-flash',
         ].filter(Boolean)
       )
     );
@@ -333,23 +380,46 @@ export default function WorksheetBuilderPanel({
     let lastErr = '';
 
     for (const key of keys) {
-      if (deadKeys.has(key)) continue;
+      if (deadKeys.has(key) || outerSignal.aborted) continue;
       for (const model of models) {
-        if (deadModels.has(model) || deadKeys.has(key)) continue;
+        if (deadModels.has(model) || deadKeys.has(key) || outerSignal.aborted) continue;
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
         const attemptConfigs: Record<string, any>[] = supportsThinking
           ? [
-              { temperature: 0.35, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 512 } },
+              { temperature: 0.35, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 } },
               { temperature: 0.35, maxOutputTokens: 8192 },
             ]
           : [{ temperature: 0.35, maxOutputTokens: 8192 }];
 
         for (const genConfig of attemptConfigs) {
+          if (outerSignal.aborted) {
+            throw new Error('USER_CANCELLED');
+          }
+
           const reqController = new AbortController();
-          const reqTimer = setTimeout(() => reqController.abort(), 25000);
+          let abortReason: 'idle' | 'overall' | 'user' | null = null;
+          let idleTimer: ReturnType<typeof setTimeout> | null = null;
+          const resetIdleTimer = () => {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+              abortReason = 'idle';
+              reqController.abort();
+            }, 45000);
+          };
+          const overallTimer = setTimeout(() => {
+            abortReason = 'overall';
+            reqController.abort();
+          }, 150000);
+          const onOuterAbort = () => {
+            abortReason = 'user';
+            reqController.abort();
+          };
+          outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+          resetIdleTimer();
+
           try {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-            const r = await fetch(url, {
+            const sseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+            const r = await fetch(sseUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: reqController.signal,
@@ -358,9 +428,106 @@ export default function WorksheetBuilderPanel({
                 generationConfig: genConfig,
               }),
             });
-            const json = await r.json();
-            const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (r.ok && text) {
+
+            if (!r.ok) {
+              const rawErr = await r.text();
+              let errJson: any = null;
+              try {
+                errJson = JSON.parse(rawErr);
+              } catch {
+                errJson = null;
+              }
+              const errMsg = errJson?.error?.message || `HTTP ${r.status}`;
+              lastErr = errMsg;
+              if (/thinking/i.test(errMsg) && genConfig.thinkingConfig) {
+                continue;
+              }
+              if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
+                deadModels.add(model);
+              } else if (
+                r.status === 401 ||
+                r.status === 403 ||
+                r.status === 429 ||
+                /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+              ) {
+                deadKeys.add(key);
+              }
+              break;
+            }
+
+            if (r.body && typeof r.body.getReader === 'function') {
+              const reader = r.body.getReader();
+              const decoder = new TextDecoder('utf-8');
+              let sseBuffer = '';
+              let fullText = '';
+
+              const processSseLine = (rawLine: string) => {
+                const line = rawLine.trim();
+                if (!line.startsWith('data:')) return;
+                const payloadStr = line.slice(5).trim();
+                if (!payloadStr || payloadStr === '[DONE]') return;
+                try {
+                  const parsed = JSON.parse(payloadStr);
+                  const chunkText = extractGeminiCandidateText(parsed);
+                  if (chunkText) {
+                    fullText += chunkText;
+                    onChunk(fullText.length);
+                  }
+                } catch {
+                  // Bỏ qua mảnh JSON chưa hoàn chỉnh
+                }
+              };
+
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                resetIdleTimer();
+                sseBuffer += decoder.decode(value, { stream: true });
+                const lines = sseBuffer.split(/\r?\n/);
+                sseBuffer = lines.pop() ?? '';
+                for (const ln of lines) {
+                  processSseLine(ln);
+                }
+              }
+              sseBuffer += decoder.decode();
+              if (sseBuffer.trim()) {
+                for (const ln of sseBuffer.split(/\r?\n/)) {
+                  processSseLine(ln);
+                }
+              }
+
+              if (fullText.trim()) {
+                try {
+                  localStorage.setItem(STORAGE_MODEL_ID, model);
+                } catch {
+                  // ignore
+                }
+                return fullText;
+              }
+              lastErr = `Model ${model} không trả về nội dung.`;
+              break;
+            }
+
+            // Fallback non-streaming nếu môi trường không hỗ trợ ReadableStream
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+              abortReason = 'idle';
+              reqController.abort();
+            }, 90000);
+            const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+            const rFallback = await fetch(fallbackUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: reqController.signal,
+              body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: genConfig,
+              }),
+            });
+            const json = await rFallback.json();
+            const text = extractGeminiCandidateText(json);
+            if (rFallback.ok && text) {
+              onChunk(text.length);
               try {
                 localStorage.setItem(STORAGE_MODEL_ID, model);
               } catch {
@@ -368,33 +535,48 @@ export default function WorksheetBuilderPanel({
               }
               return text;
             }
-            const errMsg = json?.error?.message || `HTTP ${r.status}`;
+            const errMsg = json?.error?.message || `HTTP ${rFallback.status}`;
             lastErr = errMsg;
             if (/thinking/i.test(errMsg) && genConfig.thinkingConfig) {
               continue;
             }
-            if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
+            if (rFallback.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
               deadModels.add(model);
             } else if (
-              r.status === 401 ||
-              r.status === 403 ||
-              r.status === 429 ||
+              rFallback.status === 401 ||
+              rFallback.status === 403 ||
+              rFallback.status === 429 ||
               /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
             ) {
               deadKeys.add(key);
             }
             break;
           } catch (e: any) {
-            lastErr = e?.name === 'AbortError' ? `Quá thời gian chờ (${model})` : e?.message || String(e);
+            if (abortReason === 'user' || outerSignal.aborted) {
+              throw new Error('USER_CANCELLED');
+            }
+            lastErr =
+              e?.name === 'AbortError'
+                ? `Quá thời gian chờ (${model})`
+                : e?.message || String(e);
             break;
           } finally {
-            clearTimeout(reqTimer);
+            if (idleTimer) clearTimeout(idleTimer);
+            clearTimeout(overallTimer);
+            outerSignal.removeEventListener('abort', onOuterAbort);
           }
         }
       }
     }
 
+    if (outerSignal.aborted) {
+      throw new Error('USER_CANCELLED');
+    }
     throw new Error(`Không gọi được Gemini AI: ${lastErr}`);
+  };
+
+  const handleStopGenerate = () => {
+    activeAbortRef.current?.abort();
   };
 
   const handleGenerateWorksheet = async () => {
@@ -405,40 +587,168 @@ export default function WorksheetBuilderPanel({
       return;
     }
 
+    activeAbortRef.current?.abort();
+    const outerController = new AbortController();
+    activeAbortRef.current = outerController;
+
     setErrorMsg(null);
+    setElapsedSec(0);
+    setStreamedChars(0);
     setIsGenerating(true);
+
+    const secTimer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+
+    const finalizeResult = async (rawAiText: string) => {
+      const normalized = expandDottedLines(rawAiText);
+      const resolved = await resolveAiAutoCrops(normalized, lessonImages);
+      setResultText(resolved.processedText);
+      setWorksheetImages(resolved.finalImages);
+      setViewMode('preview');
+      onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+    };
+
     const fullPrompt = buildWorksheetPrompt();
+    const compressedImages = await Promise.all(
+      lessonImages.slice(0, 4).map((img) => compressImageForAi(img.dataUrl, 1280, 0.78))
+    );
+
+    if (outerController.signal.aborted) {
+      clearInterval(secTimer);
+      setIsGenerating(false);
+      onToast('Đã dừng tạo Phiếu học tập.', 'info');
+      return;
+    }
+
+    let directAttempted = false;
+    let directFailedWithNetwork = false;
 
     if (parsedKeysCount > 0) {
+      directAttempted = true;
       try {
-        const directText = await callGeminiDirect(fullPrompt);
-        const resolved = await resolveAiAutoCrops(directText, lessonImages);
-        setResultText(resolved.processedText);
-        setWorksheetImages(resolved.finalImages);
-        setViewMode('preview');
-        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+        const directText = await callGeminiDirect(
+          fullPrompt,
+          compressedImages,
+          outerController.signal,
+          (chars) => setStreamedChars(chars)
+        );
+        await finalizeResult(directText);
+        clearInterval(secTimer);
+        if (activeAbortRef.current === outerController) activeAbortRef.current = null;
         setIsGenerating(false);
         return;
-      } catch {
-        // Fallback sang /api/gemini nếu gọi trực tiếp bị chặn
+      } catch (directErr: any) {
+        const errText = directErr?.message || String(directErr);
+        if (outerController.signal.aborted || errText === 'USER_CANCELLED') {
+          clearInterval(secTimer);
+          if (activeAbortRef.current === outerController) activeAbortRef.current = null;
+          setIsGenerating(false);
+          onToast('Đã dừng tạo Phiếu học tập.', 'info');
+          return;
+        }
+        if (/failed to fetch|network|cors/i.test(errText)) {
+          directFailedWithNetwork = true;
+        } else {
+          setErrorMsg(errText);
+          onToast(errText, 'error');
+          clearInterval(secTimer);
+          if (activeAbortRef.current === outerController) activeAbortRef.current = null;
+          setIsGenerating(false);
+          return;
+        }
       }
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60000);
+    const reqController = new AbortController();
+    let reqAbortReason: 'timeout' | 'user' | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const resetServerIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        reqAbortReason = 'timeout';
+        reqController.abort();
+      }, 120000);
+    };
+    const onOuterAbort = () => {
+      reqAbortReason = 'user';
+      reqController.abort();
+    };
+    outerController.signal.addEventListener('abort', onOuterAbort, { once: true });
+    resetServerIdleTimer();
+
     try {
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
+        signal: reqController.signal,
         body: JSON.stringify({
           prompt: fullPrompt,
-          model: 'gemini-3.8-flash',
+          model: 'gemini-2.5-flash',
           apiKey: apiKeysText.trim() || undefined,
-          imageBase64: lessonImages[0]?.dataUrl || undefined,
+          imageBase64: compressedImages[0] || undefined,
+          imagesBase64: compressedImages.length > 0 ? compressedImages : undefined,
           temperature: 0.35,
+          maxOutputTokens: 8192,
+          stream: true,
         }),
       });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let sseBuffer = '';
+        let accumulated = '';
+        let streamErr = '';
+
+        const handleSseLine = (rawLine: string) => {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) return;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') return;
+          try {
+            const payload = JSON.parse(jsonStr);
+            if (typeof payload?.chunk === 'string' && payload.chunk) {
+              accumulated += payload.chunk;
+              setStreamedChars(accumulated.length);
+            }
+            if (typeof payload?.error === 'string' && payload.error) {
+              streamErr = payload.error;
+            }
+          } catch {
+            // Bỏ qua dòng chưa hoàn chỉnh
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          resetServerIdleTimer();
+          sseBuffer += decoder.decode(value, { stream: true });
+          const lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop() ?? '';
+          for (const ln of lines) {
+            handleSseLine(ln);
+          }
+        }
+        sseBuffer += decoder.decode();
+        if (sseBuffer.trim()) {
+          for (const ln of sseBuffer.split(/\r?\n/)) {
+            handleSseLine(ln);
+          }
+        }
+
+        if (streamErr && !accumulated.trim()) {
+          throw new Error(streamErr);
+        }
+        if (accumulated.trim()) {
+          await finalizeResult(accumulated);
+          return;
+        }
+        throw new Error(streamErr || 'Máy chủ không trả về nội dung.');
+      }
+
       const rawText = await res.text();
       let data: any = null;
       try {
@@ -448,34 +758,44 @@ export default function WorksheetBuilderPanel({
       }
 
       if (res.ok && data?.text) {
-        const resolved = await resolveAiAutoCrops(data.text, lessonImages);
-        setResultText(resolved.processedText);
-        setWorksheetImages(resolved.finalImages);
-        setViewMode('preview');
-        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+        await finalizeResult(data.text);
         return;
       }
 
-      if (!data || res.status === 404 || res.status === 504) {
-        const directText = await callGeminiDirect(fullPrompt);
-        const resolved = await resolveAiAutoCrops(directText, lessonImages);
-        setResultText(resolved.processedText);
-        setWorksheetImages(resolved.finalImages);
-        setViewMode('preview');
-        onToast('Đã thiết kế xong Phiếu học tập!', 'success');
+      if (
+        (!data || res.status === 404 || res.status === 504) &&
+        parsedKeysCount > 0 &&
+        (!directAttempted || directFailedWithNetwork)
+      ) {
+        const directText = await callGeminiDirect(
+          fullPrompt,
+          compressedImages,
+          outerController.signal,
+          (chars) => setStreamedChars(chars)
+        );
+        await finalizeResult(directText);
         return;
       }
 
       throw new Error(data?.error || `Lỗi máy chủ (${res.status}).`);
     } catch (err: any) {
+      if (reqAbortReason === 'user' || outerController.signal.aborted || err?.message === 'USER_CANCELLED') {
+        onToast('Đã dừng tạo Phiếu học tập.', 'info');
+        return;
+      }
       const msg =
-        err?.name === 'AbortError'
-          ? 'Quá thời gian chờ (60s). Vui lòng thử lại với phần nội dung ngắn hơn.'
+        err?.name === 'AbortError' || reqAbortReason === 'timeout'
+          ? 'Quá thời gian chờ (120s). Vui lòng thử lại với phần nội dung ngắn hơn.'
           : err?.message || 'Không thể kết nối tới AI.';
       setErrorMsg(msg);
       onToast(msg, 'error');
     } finally {
-      clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
+      clearInterval(secTimer);
+      outerController.signal.removeEventListener('abort', onOuterAbort);
+      if (activeAbortRef.current === outerController) {
+        activeAbortRef.current = null;
+      }
       setIsGenerating(false);
     }
   };
@@ -759,19 +1079,37 @@ export default function WorksheetBuilderPanel({
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            <span>{isGenerating ? 'Đang thiết kế phiếu...' : 'Tạo Phiếu học tập'}</span>
+            <span>
+              {isGenerating
+                ? streamedChars > 0
+                  ? `Đang viết phiếu (${elapsedSec}s • ${streamedChars.toLocaleString('vi-VN')} ký tự)...`
+                  : `Đang thiết kế phiếu (${elapsedSec}s)...`
+                : 'Tạo Phiếu học tập'}
+            </span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setResultText('');
-              setErrorMsg(null);
-            }}
-            className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
-            title="Xóa kết quả"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+          {isGenerating ? (
+            <button
+              type="button"
+              onClick={handleStopGenerate}
+              className="px-2.5 py-2 rounded-md border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] flex items-center justify-center gap-1"
+              title="Dừng tạo phiếu"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Dừng</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setResultText('');
+                setErrorMsg(null);
+              }}
+              className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
+              title="Xóa kết quả"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {errorMsg && (

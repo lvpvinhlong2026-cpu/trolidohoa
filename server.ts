@@ -148,8 +148,8 @@ async function startServer() {
 
   // Lazy initialization of Gemini client to prevent crashes if key is omitted on startup
   let aiClients: Record<string, GoogleGenAI> = {};
-  function getGeminiClient(clientKey?: string, modelName: string = 'gemini-3.8-flash'): GoogleGenAI {
-    const safeModelName = typeof modelName === 'string' && modelName ? modelName : 'gemini-3.8-flash';
+  function getGeminiClient(clientKey?: string, modelName: string = 'gemini-2.5-flash'): GoogleGenAI {
+    const safeModelName = typeof modelName === 'string' && modelName ? modelName : 'gemini-2.5-flash';
     const apiVersion = 'v1beta';
     const key = clientKey || process.env.GEMINI_API_KEY;
     if (!key) {
@@ -165,12 +165,54 @@ async function startServer() {
   // Global cache để ghi nhớ model nào đang hoạt động tốt cho từng API Key (tránh việc loop lại các model đã lỗi gây tốn Quota 15 RPM)
   const workingModelCache: Record<string, string> = {};
 
-  const DEFAULT_SERVER_MODELS = [
+  const INVALID_LEGACY_MODELS = new Set([
     "gemini-3.8-flash",
     "gemini-3.5-flash",
-    "gemini-3-flash-preview",
-    "gemini-2.5-flash"
+    "gemini-3.5-flash-lite",
+  ]);
+
+  const DEFAULT_SERVER_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-3-flash-preview"
   ];
+
+  function isValidServerModel(name?: unknown): name is string {
+    return typeof name === "string" && name.trim().length > 0 && !INVALID_LEGACY_MODELS.has(name.trim());
+  }
+
+  function extractServerGeminiText(resp: any): string {
+    const parts = resp?.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+      const joined = parts
+        .filter((p: any) => typeof p?.text === "string" && !p?.thought)
+        .map((p: any) => p.text)
+        .join("");
+      if (joined) return joined;
+    }
+    return typeof resp?.text === "string" ? resp.text : "";
+  }
+
+  function buildServerGeminiConfigs(
+    modelName: string,
+    temperature: number,
+    maxOutputTokens: number,
+    topP?: number
+  ): Record<string, any>[] {
+    const baseCfg: Record<string, any> = {
+      temperature,
+      maxOutputTokens,
+    };
+    if (typeof topP === "number") baseCfg.topP = topP;
+    if (/(?:2\.5|3\.)/i.test(modelName)) {
+      return [
+        { ...baseCfg, thinkingConfig: { thinkingBudget: 0 } },
+        baseCfg,
+      ];
+    }
+    return [baseCfg];
+  }
 
   function parseServerApiKeys(raw?: string): string[] {
     const keys: string[] = [];
@@ -199,7 +241,8 @@ async function startServer() {
           m.name.includes("gemini") &&
           !/embedding|imagen|veo|tts|aqa|robotics|computer-use|audio|live/i.test(m.name)
         )
-        .map((m: any) => m.name.replace(/^models\//, ""));
+        .map((m: any) => m.name.replace(/^models\//, ""))
+        .filter((name: string) => !INVALID_LEGACY_MODELS.has(name));
       models.sort((a, b) => {
         const aFlash = /flash/i.test(a) ? 0 : 1;
         const bFlash = /flash/i.test(b) ? 0 : 1;
@@ -212,25 +255,50 @@ async function startServer() {
     }
   }
 
-  // API endpoint proxy to call Gemini (hỗ trợ nhiều API Key xoay vòng & tự dò model)
+  // API endpoint proxy to call Gemini (hỗ trợ nhiều API Key xoay vòng, SSE streaming & tự dò model)
   app.post("/api/gemini", async (req, res) => {
     try {
-      const { prompt, model = "gemini-3.8-flash", apiKey, imageBase64, pdfBase64, temperature, topP } = req.body;
-      if (!prompt && !imageBase64 && !pdfBase64) {
+      const {
+        prompt,
+        model = "gemini-2.5-flash",
+        apiKey,
+        imageBase64,
+        imagesBase64,
+        pdfBase64,
+        temperature,
+        topP,
+        maxOutputTokens,
+        stream,
+      } = req.body;
+
+      const rawImages: string[] = [];
+      if (Array.isArray(imagesBase64)) {
+        for (const img of imagesBase64) {
+          if (typeof img === "string" && img.trim()) {
+            rawImages.push(img);
+          }
+        }
+      }
+      if (typeof imageBase64 === "string" && imageBase64.trim() && !rawImages.includes(imageBase64)) {
+        rawImages.push(imageBase64);
+      }
+      const boundedImages = rawImages.slice(0, 4);
+
+      if (!prompt && boundedImages.length === 0 && !pdfBase64) {
         return res.status(400).json({ error: "Vui lòng truyền dữ liệu đầu vào." });
       }
 
       let contents: any = prompt;
-      if (imageBase64 || pdfBase64) {
+      if (boundedImages.length > 0 || pdfBase64) {
         const partsList: any[] = [{ text: prompt || "Phân tích tài liệu này:" }];
         if (pdfBase64 && typeof pdfBase64 === "string") {
           const pdfData = pdfBase64.includes(",") ? pdfBase64.split(",")[1] : pdfBase64;
           partsList.push({ inlineData: { mimeType: "application/pdf", data: pdfData } });
         }
-        if (imageBase64 && typeof imageBase64 === "string") {
-          const match = imageBase64.match(/^data:([^;]+);base64,/);
+        for (const img of boundedImages) {
+          const match = img.match(/^data:([^;]+);base64,/);
           const mimeType = match ? match[1] : "image/jpeg";
-          const data = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
+          const data = img.includes(",") ? img.split(",")[1] : img;
           partsList.push({ inlineData: { mimeType, data } });
         }
         contents = partsList;
@@ -241,50 +309,168 @@ async function startServer() {
         return res.status(400).json({ error: "Thiếu Google Gemini API Key. Vui lòng nhập ít nhất 1 Key." });
       }
 
+      const resolvedTemp = typeof temperature === 'number' ? temperature : 0.7;
+      const requestedTokens =
+        typeof maxOutputTokens === 'number' && Number.isFinite(maxOutputTokens)
+          ? Math.round(maxOutputTokens)
+          : 16384;
+      const resolvedMaxTokens = Math.max(1024, Math.min(16384, requestedTokens));
+
       const allErrors: string[] = [];
+
+      if (stream === true) {
+        let headersSent = false;
+
+        const tryStreamPool = async (currentKey: string, pool: string[]): Promise<'DONE' | 'INVALID_KEY' | 'FAILED'> => {
+          for (const modelName of pool) {
+            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP);
+            for (const cfg of configs) {
+              try {
+                const client = getGeminiClient(currentKey, modelName);
+                const streamIter = await client.models.generateContentStream({
+                  model: modelName,
+                  contents,
+                  config: cfg,
+                });
+
+                for await (const chunk of streamIter) {
+                  const chunkText = extractServerGeminiText(chunk);
+                  if (!chunkText) continue;
+
+                  if (!headersSent) {
+                    headersSent = true;
+                    workingModelCache[currentKey] = modelName;
+                    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+                    res.setHeader("Cache-Control", "no-cache, no-transform");
+                    res.setHeader("Connection", "keep-alive");
+                    if (typeof (res as any).flushHeaders === "function") {
+                      (res as any).flushHeaders();
+                    }
+                  }
+                  res.write(`data: ${JSON.stringify({ chunk: chunkText })}\n\n`);
+                }
+
+                if (headersSent) {
+                  res.write('data: {"done":true}\n\n');
+                  res.end();
+                  return 'DONE';
+                }
+                allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: Empty stream response`);
+                break;
+              } catch (err: any) {
+                const msg = err?.message || String(err);
+                if (headersSent) {
+                  res.write(`data: ${JSON.stringify({ error: msg })}\n\n`);
+                  res.end();
+                  return 'DONE';
+                }
+                console.warn(`Lỗi stream model ${modelName} (key ...${currentKey.slice(-4)}):`, msg);
+                if (workingModelCache[currentKey] === modelName && /404|not found|no longer available/i.test(msg)) {
+                  delete workingModelCache[currentKey];
+                }
+                allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
+                if (/API_KEY_INVALID|key not valid/i.test(msg)) {
+                  return 'INVALID_KEY';
+                }
+                if (/thinking/i.test(msg) && cfg.thinkingConfig) {
+                  continue;
+                }
+                if (!/404|not found|no longer available/i.test(msg)) {
+                  await new Promise(r => setTimeout(r, 250));
+                }
+                break;
+              }
+            }
+          }
+          return 'FAILED';
+        };
+
+        for (const currentKey of keysToTry) {
+          const cachedModel = workingModelCache[currentKey];
+          if (cachedModel && INVALID_LEGACY_MODELS.has(cachedModel)) {
+            delete workingModelCache[currentKey];
+          }
+          const basePool = [
+            isValidServerModel(workingModelCache[currentKey]) ? workingModelCache[currentKey] : null,
+            isValidServerModel(model) ? model.trim() : null,
+            ...DEFAULT_SERVER_MODELS,
+          ].filter(Boolean) as string[];
+          const MODELS_POOL = Array.from(new Set(basePool));
+
+          const firstStatus = await tryStreamPool(currentKey, MODELS_POOL);
+          if (firstStatus === 'DONE') return;
+          if (firstStatus === 'INVALID_KEY') continue;
+
+          const liveModels = await discoverLiveGeminiModels(currentKey);
+          const fallbackPool = liveModels.filter(m => !MODELS_POOL.includes(m)).slice(0, 5);
+          if (fallbackPool.length > 0) {
+            const fallbackStatus = await tryStreamPool(currentKey, fallbackPool);
+            if (fallbackStatus === 'DONE') return;
+          }
+        }
+
+        if (!headersSent) {
+          throw new Error(`Tất cả ${keysToTry.length} API Key & model đều lỗi. Chi tiết: ${allErrors.join(' | ')}`);
+        }
+        return;
+      }
 
       for (const currentKey of keysToTry) {
         const cachedModel = workingModelCache[currentKey];
-        const basePool = [cachedModel, model, ...DEFAULT_SERVER_MODELS].filter(Boolean) as string[];
+        if (cachedModel && INVALID_LEGACY_MODELS.has(cachedModel)) {
+          delete workingModelCache[currentKey];
+        }
+        const basePool = [
+          isValidServerModel(workingModelCache[currentKey]) ? workingModelCache[currentKey] : null,
+          isValidServerModel(model) ? model.trim() : null,
+          ...DEFAULT_SERVER_MODELS,
+        ].filter(Boolean) as string[];
         const MODELS_POOL = Array.from(new Set(basePool));
 
         const tryPool = async (pool: string[]) => {
           for (const modelName of pool) {
-            try {
-              const client = getGeminiClient(currentKey, modelName);
-              const response = await client.models.generateContent({
-                model: modelName,
-                contents: contents,
-                config: {
-                  temperature: typeof temperature === 'number' ? temperature : 0.7,
-                  topP: typeof topP === 'number' ? topP : undefined,
-                  maxOutputTokens: 16384,
-                }
-              });
+            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP);
+            for (const cfg of configs) {
+              try {
+                const client = getGeminiClient(currentKey, modelName);
+                const response = await client.models.generateContent({
+                  model: modelName,
+                  contents: contents,
+                  config: cfg,
+                });
 
-              if (response && response.text) {
-                let textValue = typeof (response as any).text === 'function' ? await (response as any).text() : response.text;
-                if (typeof prompt === 'string' && (prompt.includes('Markmap') || prompt.includes('Sơ đồ tư duy'))) {
-                  textValue = sanitizeMindmapCode(textValue);
+                const rawResponseText = extractServerGeminiText(response);
+                if (rawResponseText) {
+                  let textValue = rawResponseText;
+                  if (typeof prompt === 'string' && (prompt.includes('Markmap') || prompt.includes('Sơ đồ tư duy'))) {
+                    textValue = sanitizeMindmapCode(textValue);
+                  }
+                  workingModelCache[currentKey] = modelName;
+                  const finishReason = response.candidates?.[0]?.finishReason || 'UNKNOWN';
+                  const isFinished = finishReason !== 'MAX_TOKENS';
+                  return { text: textValue, finishReason, isFinished };
+                } else {
+                  allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: No response.text returned`);
+                  break;
                 }
-                workingModelCache[currentKey] = modelName;
-                const finishReason = response.candidates?.[0]?.finishReason || 'UNKNOWN';
-                const isFinished = finishReason !== 'MAX_TOKENS';
-                return { text: textValue, finishReason, isFinished };
-              } else {
-                allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: No response.text returned`);
+              } catch (err: any) {
+                const msg = err?.message || String(err);
+                console.warn(`Lỗi khi gọi model ${modelName} (key ...${currentKey.slice(-4)}):`, msg);
+                if (workingModelCache[currentKey] === modelName && /404|not found|no longer available/i.test(msg)) {
+                  delete workingModelCache[currentKey];
+                }
+                allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
+                if (/API_KEY_INVALID|key not valid/i.test(msg)) {
+                  return null;
+                }
+                if (/thinking/i.test(msg) && cfg.thinkingConfig) {
+                  continue;
+                }
+                if (!/404|not found|no longer available/i.test(msg)) {
+                  await new Promise(r => setTimeout(r, 250));
+                }
+                break;
               }
-            } catch (err: any) {
-              const msg = err?.message || String(err);
-              console.warn(`Lỗi khi gọi model ${modelName} (key ...${currentKey.slice(-4)}):`, msg);
-              if (cachedModel === modelName && /404|not found|no longer available/i.test(msg)) {
-                delete workingModelCache[currentKey];
-              }
-              allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-              if (/API_KEY_INVALID|key not valid/i.test(msg)) {
-                return null;
-              }
-              await new Promise(r => setTimeout(r, 400));
             }
           }
           return null;
@@ -304,6 +490,15 @@ async function startServer() {
       throw new Error(`Tất cả ${keysToTry.length} API Key & model đều lỗi. Chi tiết: ${allErrors.join(' | ')}`);
     } catch (error: any) {
       console.error("API Gemini Proxy Exception:", error);
+      if (res.headersSent) {
+        try {
+          res.write(`data: ${JSON.stringify({ error: error.message || "Có lỗi bất ngờ xảy ra khi xử lý phản hồi từ AI." })}\n\n`);
+          res.end();
+        } catch {
+          // ignore
+        }
+        return;
+      }
       res.status(500).json({
         error: error.message || "Có lỗi bất ngờ xảy ra khi xử lý phản hồi từ AI."
       });
