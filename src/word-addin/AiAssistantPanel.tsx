@@ -23,6 +23,7 @@ import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
 import {
   extractLessonFromFile,
   ExtractedLessonImage,
+  resolveAiAutoCrops,
 } from '../utils/lessonFileExtractor';
 import MathJaxRenderer from '../components/MathJaxRenderer';
 import ImageCropModal from '../components/ImageCropModal';
@@ -338,7 +339,9 @@ export default function AiAssistantPanel({
 
   const buildSystemPrompt = (): string => {
     const drawInstruction = autoDrawGraphs
-      ? `\n- Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.`
+      ? `\n- TỰ ĐỘNG VẼ HÌNH MINH HỌA (QUAN TRỌNG):` +
+        `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
+        `\n  + Nếu câu hỏi là Hình học (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG: nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất dùng \`stroke-dasharray="5,4"\`, ghi rõ tên các đỉnh S, A, B, C, D... bằng thẻ \`<text>\` cỡ 14px màu \`#111827\` không bị đè lên nét vẽ).`
       : '';
 
     let formatInstruction = '';
@@ -545,7 +548,9 @@ export default function AiAssistantPanel({
     if (parsedKeysCount > 0) {
       try {
         const directText = await callGeminiDirectFallback(fullPrompt);
-        setResultText(directText);
+        const resolved = await resolveAiAutoCrops(directText, extractedImages);
+        setResultText(resolved.processedText);
+        setExtractedImages(resolved.finalImages);
         onToast('AI đã tạo xong!', 'success');
         setIsGenerating(false);
         return;
@@ -582,14 +587,18 @@ export default function AiAssistantPanel({
       }
 
       if (res.ok && data?.text) {
-        setResultText(data.text);
+        const resolved = await resolveAiAutoCrops(data.text, extractedImages);
+        setResultText(resolved.processedText);
+        setExtractedImages(resolved.finalImages);
         onToast('AI đã tạo xong!', 'success');
         return;
       }
 
       if (!data || res.status === 404 || res.status === 504) {
         const directText = await callGeminiDirectFallback(fullPrompt);
-        setResultText(directText);
+        const resolved = await resolveAiAutoCrops(directText, extractedImages);
+        setResultText(resolved.processedText);
+        setExtractedImages(resolved.finalImages);
         onToast('AI đã tạo xong!', 'success');
         return;
       }

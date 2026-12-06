@@ -276,7 +276,7 @@ export default function WorksheetBuilderPanel({
           '  + Nếu ảnh đính kèm là cả trang sách giáo khoa / trang PDF hoặc chứa nhiều hình lẫn chữ, TUYỆT ĐỐI KHÔNG chèn nguyên cả trang (không viết [HÌNH_1]).\n' +
           '  + Thay vào đó, bạn hãy TỰ CẮT đúng khung hình vẽ/đồ thị/bảng biểu cần dùng bằng 1 dòng riêng với cú pháp chính xác:\n' +
           '    [CẮT_HÌNH: số_ảnh | ymin, xmin, ymax, xmax | mô_tả_ngắn]\n' +
-          '    (trong đó số_ảnh là 1, 2, 3... theo thứ tự ảnh đính kèm; ymin, xmin, ymax, xmax là tọa độ khung hình chuẩn hóa từ 0 đến 1000, ví dụ: [CẮT_HÌNH: 1 | 35, 730, 195, 910 | Hình 1.2: Đồ thị y = x^2]).\n' +
+          '    (trong đó số_ảnh là 1, 2, 3... theo thứ tự ảnh đính kèm; ymin, xmin, ymax, xmax là tọa độ khung hình chuẩn hóa từ 0 đến 1000, ôm SÁT mép hình vẽ và nhãn tên hình nếu cần, KHÔNG lấy dư khoảng trắng bên dưới và KHÔNG dính chữ văn bản xung quanh, ví dụ: [CẮT_HÌNH: 1 | 35, 730, 195, 910 | Hình 1.2: Đồ thị y = x^2]).\n' +
           '  + Chỉ dùng trực tiếp [HÌNH_1] nếu ảnh đó đã là một hình vẽ đơn lẻ sẵn (không phải cả trang sách).'
         : '',
       lessonText ? `\nNội dung bài học / SGK tải lên:\n${lessonText}` : '',

@@ -228,7 +228,144 @@ export async function extractLessonFromFile(
 }
 
 /**
- * Cắt một vùng ảnh theo tọa độ chuẩn hóa [ymin, xmin, ymax, xmax] trong thang 0..1000.
+ * Tự động tỉa bỏ khoảng trắng thừa, nền xám nhạt (watermark) và mảnh chữ dính sát mép trên/dưới
+ * trên canvas đã cắt thô để hình vẽ gọn, cân đối và sạch sẽ.
+ */
+function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const ctx = sourceCanvas.getContext('2d');
+  if (!ctx || w < 10 || h < 10) return sourceCanvas;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  // Đánh dấu hàng/cột có pixel nội dung thực (nét đen, chữ màu, đường vẽ)
+  // Bỏ qua nền trắng (>215) và nền watermark xám nhạt đồng nhất (độ bão hòa thấp <= 25 và lum >= 215)
+  const rowHasInk = new Uint8Array(h);
+
+  for (let y = 0; y < h; y++) {
+    const rowOffset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const idx = rowOffset + x * 4;
+      const a = data[idx + 3];
+      if (a < 30) continue;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum < 215 || chroma > 25) {
+        rowHasInk[y] = 1;
+        break;
+      }
+    }
+  }
+
+  let minY = 0;
+  while (minY < h && !rowHasInk[minY]) minY++;
+  let maxY = h - 1;
+  while (maxY >= minY && !rowHasInk[maxY]) maxY--;
+
+  if (minY >= maxY) return sourceCanvas;
+
+  // Loại bỏ mảnh chữ bị cắt dở dính sát mép trên/dưới (nếu bị ngăn cách bởi dải trống rõ rệt)
+  const minGapRows = Math.max(4, Math.round(h * 0.02));
+  const maxEdgeNoiseRows = Math.max(10, Math.round(h * 0.045));
+
+  // Kiểm tra mảnh nhiễu ở sát mép trên
+  if (minY <= 4) {
+    let runEnd = minY;
+    while (runEnd < maxY && rowHasInk[runEnd]) runEnd++;
+    let gapEnd = runEnd;
+    while (gapEnd < maxY && !rowHasInk[gapEnd]) gapEnd++;
+    if (runEnd - minY <= maxEdgeNoiseRows && gapEnd - runEnd >= minGapRows) {
+      minY = gapEnd;
+    }
+  }
+
+  // Kiểm tra mảnh nhiễu ở sát mép dưới
+  if (maxY >= h - 5) {
+    let runStart = maxY;
+    while (runStart > minY && rowHasInk[runStart]) runStart--;
+    let gapStart = runStart;
+    while (gapStart > minY && !rowHasInk[gapStart]) gapStart--;
+    if (maxY - runStart <= maxEdgeNoiseRows && runStart - gapStart >= minGapRows) {
+      maxY = gapStart;
+    }
+  }
+
+  // Tính lại minX, maxX trong phạm vi [minY..maxY] đã lọc nhiễu mép
+  let minX = w;
+  let maxX = -1;
+  for (let y = minY; y <= maxY; y++) {
+    const rowOffset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const idx = rowOffset + x * 4;
+      const a = data[idx + 3];
+      if (a < 30) continue;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum < 215 || chroma > 25) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+  }
+
+  const contentW = maxX - minX + 1;
+  const contentH = maxY - minY + 1;
+  if (contentW < 12 || contentH < 12) return sourceCanvas;
+
+  const pad = Math.min(16, Math.max(6, Math.round(Math.min(contentW, contentH) * 0.025)));
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = contentW + pad * 2;
+  outCanvas.height = contentH + pad * 2;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return sourceCanvas;
+
+  outCtx.fillStyle = '#ffffff';
+  outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  outCtx.drawImage(sourceCanvas, minX, minY, contentW, contentH, pad, pad, contentW, contentH);
+
+  // Làm sạch ảnh cắt: nền trắng tinh, xóa watermark xám nhạt, chữ & đường nét chuyển đen rõ nét (giữ anti-aliasing mượt)
+  const outImgData = outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
+  const outPx = outImgData.data;
+  const blackPoint = 115;
+  const whitePoint = 205;
+  for (let i = 0; i < outPx.length; i += 4) {
+    const r = outPx[i];
+    const g = outPx[i + 1];
+    const b = outPx[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    const effectiveLum = chroma > 28 ? Math.min(lum, 255 - chroma * 2.2) : lum;
+
+    let gray: number;
+    if (effectiveLum <= blackPoint) {
+      gray = 0;
+    } else if (effectiveLum >= whitePoint) {
+      gray = 255;
+    } else {
+      gray = Math.round(((effectiveLum - blackPoint) / (whitePoint - blackPoint)) * 255);
+    }
+
+    outPx[i] = gray;
+    outPx[i + 1] = gray;
+    outPx[i + 2] = gray;
+    outPx[i + 3] = 255;
+  }
+  outCtx.putImageData(outImgData, 0, 0);
+
+  return outCanvas;
+}
+
+/**
+ * Cắt một vùng ảnh theo tọa độ chuẩn hóa [ymin, xmin, ymax, xmax] trong thang 0..1000,
+ * sau đó tự động tỉa gọn khoảng trắng thừa và tạp âm sát mép.
  */
 export function cropImageByNormalizedBox(
   dataUrl: string,
@@ -238,7 +375,7 @@ export function cropImageByNormalizedBox(
     const img = new Image();
     img.onload = () => {
       const [rawYmin, rawXmin, rawYmax, rawXmax] = box;
-      const pad = 12; // ~1.2% lề an toàn để không mất nhãn trục
+      const pad = 6; // ~0.6% lề an toàn trước khi auto-trim
       const ymin = Math.max(0, Math.min(1000, rawYmin - pad));
       const xmin = Math.max(0, Math.min(1000, rawXmin - pad));
       const ymax = Math.max(0, Math.min(1000, rawYmax + pad));
@@ -254,16 +391,17 @@ export function cropImageByNormalizedBox(
       const sw = Math.max(1, Math.round(((xmax - xmin) / 1000) * img.naturalWidth));
       const sh = Math.max(1, Math.round(((ymax - ymin) / 1000) * img.naturalHeight));
 
-      const canvas = document.createElement('canvas');
-      canvas.width = sw;
-      canvas.height = sh;
-      const ctx = canvas.getContext('2d');
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = sw;
+      rawCanvas.height = sh;
+      const ctx = rawCanvas.getContext('2d');
       if (!ctx) {
         resolve(null);
         return;
       }
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      resolve(canvas.toDataURL('image/png'));
+      const trimmedCanvas = trimCroppedCanvas(rawCanvas);
+      resolve(trimmedCanvas.toDataURL('image/png'));
     };
     img.onerror = () => resolve(null);
     img.src = dataUrl;

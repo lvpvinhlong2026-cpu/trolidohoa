@@ -384,6 +384,7 @@ export async function insertAiContentIntoWord(
     await window.Word.run(async (context: any) => {
       let cursor = context.document.getSelection();
       cursor.insertText('', window.Word.InsertLocation.replace);
+      await context.sync();
       let hasInsertedAny = false;
 
       for (let i = 0; i < lines.length; i++) {
@@ -408,6 +409,7 @@ export async function insertAiContentIntoWord(
                 pic.lockAspectRatio = true;
                 pic.width = Math.round(widthCm * 28.3465);
               }
+              await context.sync();
               cursor = imgPara.getRange(window.Word.RangeLocation.end);
               hasInsertedAny = true;
               imagesInserted += 1;
@@ -438,6 +440,7 @@ export async function insertAiContentIntoWord(
                   pic.lockAspectRatio = true;
                   pic.width = Math.round(widthCm * 28.3465);
                 }
+                await context.sync();
                 cursor = imgPara.getRange(window.Word.RangeLocation.end);
                 hasInsertedAny = true;
                 imagesInserted += 1;
@@ -468,13 +471,10 @@ export async function insertAiContentIntoWord(
                     tabStopsTwips,
                   }
                 );
-                const para = hasInsertedAny
-                  ? cursor.insertParagraph('', window.Word.InsertLocation.after)
-                  : cursor.getParagraphs().getFirstOrNullObject();
-                const targetRange = hasInsertedAny
-                  ? para.getRange(window.Word.RangeLocation.whole)
-                  : cursor;
-                const ooxmlRange = targetRange.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+                const ooxmlRange = hasInsertedAny
+                  ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
+                  : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+                await context.sync();
                 cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
                 hasInsertedAny = true;
                 continue;
@@ -496,6 +496,7 @@ export async function insertAiContentIntoWord(
             para.spaceBefore = 0;
             para.spaceAfter = 2;
             para.leftIndent = 14;
+            await context.sync();
             cursor = para.getRange(window.Word.RangeLocation.end);
             hasInsertedAny = true;
           }
@@ -521,13 +522,10 @@ export async function insertAiContentIntoWord(
               spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : 0,
               spaceAfterTwips: isOptionLine ? 40 : 60,
             });
-            const para = hasInsertedAny
-              ? cursor.insertParagraph('', window.Word.InsertLocation.after)
-              : cursor.getParagraphs().getFirstOrNullObject();
-            const targetRange = hasInsertedAny
-              ? para.getRange(window.Word.RangeLocation.whole)
-              : cursor;
-            const ooxmlRange = targetRange.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+            const ooxmlRange = hasInsertedAny
+              ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
+              : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+            await context.sync();
             cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
             hasInsertedAny = true;
             continue;
@@ -559,11 +557,10 @@ export async function insertAiContentIntoWord(
             para.font.underline = window.Word.UnderlineType?.single ?? 'Single';
           }
         }
+        await context.sync();
         cursor = para.getRange(window.Word.RangeLocation.end);
         hasInsertedAny = true;
       }
-
-      await context.sync();
     });
 
     return {

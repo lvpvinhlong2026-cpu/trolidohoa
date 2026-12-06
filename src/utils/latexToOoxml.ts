@@ -27,7 +27,12 @@ export function latexToOmmlFragment(latex: string): string | null {
     let omml = mml2omml(mathMatch[0]);
     if (!omml || !/<m:oMath/i.test(omml)) return null;
 
-    omml = omml.replace(/\s+xmlns:m="[^"]*"/g, '');
+    omml = omml
+      .replace(/\s+xmlns:m="[^"]*"/g, '')
+      .replace(/\s+xmlns:w="[^"]*"/g, '')
+      .replace(/<m:sty\s+m:val="undefined"\s*\/>/g, '')
+      .replace(/\s+[a-zA-Z0-9_:]+="undefined"/g, '')
+      .replace(/<w:rPr\s*\/>(?=<m:rPr>)/g, '');
     return omml;
   } catch {
     return null;
@@ -57,6 +62,15 @@ export interface WordMultiOptionItem {
 
 const BASE_RPR = '<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr>';
 
+function makeTextRun(text: string, bold = false, fontSizeHalfPt = 24): string {
+  const rPrParts = [
+    '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>',
+    `<w:sz w:val="${fontSizeHalfPt}"/>`,
+  ];
+  if (bold) rPrParts.push('<w:b/>');
+  return `<w:r><w:rPr>${rPrParts.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
+}
+
 function buildOoxmlRunsForSegment(
   line: string,
   underlineLabel = false,
@@ -64,18 +78,34 @@ function buildOoxmlRunsForSegment(
 ): string[] {
   const runs: string[] = [];
 
-  // Tách tiền tố "Câu 1." hoặc nhãn "A." / "a)" nếu có để định dạng đẹp
   let rest = line;
+  let inBold = false;
+  let fontSizeHalfPt = 24;
+
+  // Xử lý tiêu đề Markdown (#, ##, ###) và bullet (*, -)
+  const headingMatch = rest.match(/^\s*(#{1,3})\s+(.+)$/);
+  if (headingMatch) {
+    inBold = true;
+    fontSizeHalfPt = headingMatch[1].length === 1 ? 26 : 24;
+    rest = headingMatch[2].trim();
+  } else if (/^\s*[-*]\s+/.test(rest)) {
+    rest = rest.replace(/^\s*[-*]\s+/, '• ');
+  }
+
+  // Tách tiền tố "Câu 1." hoặc nhãn "A." / "a)" nếu có để định dạng đẹp
   const prefixMatch = rest.match(/^((?:Câu|Bài)\s+\d+[\.:]?|[A-Da-d][\.\)])(\s*)/);
   if (prefixMatch && (boldPrefix || underlineLabel)) {
     const prefixText = prefixMatch[1];
     const spaceText = prefixMatch[2] || ' ';
-    const rPrParts: string[] = ['<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>', '<w:sz w:val="24"/>'];
-    if (boldPrefix) rPrParts.push('<w:b/>');
+    const rPrParts: string[] = [
+      '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>',
+      `<w:sz w:val="${fontSizeHalfPt}"/>`,
+    ];
+    if (boldPrefix || inBold) rPrParts.push('<w:b/>');
     if (underlineLabel) rPrParts.push('<w:u w:val="single"/>');
     runs.push(`<w:r><w:rPr>${rPrParts.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(prefixText)}</w:t></w:r>`);
     if (spaceText) {
-      runs.push(`<w:r>${BASE_RPR}<w:t xml:space="preserve">${escapeXml(spaceText)}</w:t></w:r>`);
+      runs.push(makeTextRun(spaceText, inBold, fontSizeHalfPt));
     }
     rest = rest.slice(prefixMatch[0].length);
   }
@@ -97,7 +127,15 @@ function buildOoxmlRunsForSegment(
       }
     }
 
-    runs.push(`<w:r>${BASE_RPR}<w:t xml:space="preserve">${escapeXml(part)}</w:t></w:r>`);
+    const boldSegments = part.split(/(\*\*)/g);
+    for (const seg of boldSegments) {
+      if (!seg) continue;
+      if (seg === '**') {
+        inBold = !inBold;
+        continue;
+      }
+      runs.push(makeTextRun(seg, inBold, fontSizeHalfPt));
+    }
   }
 
   return runs;
@@ -111,7 +149,7 @@ function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string
     tabStopsTwips = [],
   } = options;
 
-  const pPrParts: string[] = ['<w:jc w:val="left"/>'];
+  const pPrParts: string[] = [];
   if (tabStopsTwips.length > 0) {
     const tabsXml = tabStopsTwips
       .map((pos) => `<w:tab w:val="left" w:pos="${pos}"/>`)
@@ -124,6 +162,7 @@ function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string
   if (indentLeftTwips > 0) {
     pPrParts.push(`<w:ind w:left="${indentLeftTwips}"/>`);
   }
+  pPrParts.push('<w:jc w:val="left"/>');
   return `<w:pPr>${pPrParts.join('')}</w:pPr>`;
 }
 
