@@ -251,7 +251,7 @@ export default function WorksheetBuilderPanel({
         : '';
 
     return [
-      `Bạn là Chuyên gia Giáo dục nhiều năm kinh nghiệm giảng dạy môn ${subject} THPT và Chuyên gia Thiết kế Phiếu học tập chuẩn Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}).`,
+      `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và Chuyên gia Thiết kế Phiếu học tập.`,
       'Nhiệm vụ: Dựa vào nội dung bài học / sách giáo khoa đính kèm bên dưới, hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh, khoa học và dễ hiểu dành cho HỌC SINH TỪ TRUNG BÌNH YẾU TRỞ LÊN đều có thể tự đọc, làm theo và hoàn thành được.',
       'Yêu cầu thiết kế BẮT BUỘC:',
       '- Ngôn ngữ gần gũi, trình bày mạch lạc, chia nhỏ các bước tư duy để học sinh trung bình yếu không bị ngợp.',

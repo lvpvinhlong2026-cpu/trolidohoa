@@ -18,8 +18,8 @@ export interface ExtractedLessonContent {
   notice?: string;
 }
 
-const MAX_TEXT_CHARS = 18000;
-const MAX_IMAGES = 6;
+const MAX_TEXT_CHARS = 24000;
+const MAX_IMAGES = 10;
 
 function fileToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -69,6 +69,39 @@ function extractReadableTextFromBinaryDoc(buffer: ArrayBuffer): string {
   const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   const asciiSegments = utf8.match(/[A-Za-z0-9\s.,;:!?()+\-*/=^%$]{16,}/g);
   return asciiSegments ? asciiSegments.join('\n').trim() : '';
+}
+
+/**
+ * Render các trang của một file PDF (dạng base64) thành ảnh JPEG nhẹ (tối đa 1280px) để AI đọc siêu nhanh mà vẫn nét rõ BBT/đồ thị.
+ */
+export async function renderPdfBase64ToImages(
+  pdfBase64: string,
+  maxPages = 6,
+  labelPrefix = 'Trang Word/PDF'
+): Promise<ExtractedLessonImage[]> {
+  try {
+    const raw = pdfBase64.includes(',') ? pdfBase64.split(',')[1] : pdfBase64;
+    const bin = atob(raw);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    const pdf = await pdfjsLib.getDocument({ data: bytes.slice(0) }).promise;
+    const count = Math.min(pdf.numPages, maxPages);
+    const out: ExtractedLessonImage[] = [];
+    for (let p = 1; p <= count; p++) {
+      const canvas = await renderPdfPageToCanvas(bytes.buffer.slice(0), p, 1.8);
+      out.push({
+        id: `pdf_page_${p}`,
+        tag: `[HÌNH_${p}]`,
+        dataUrl: canvas.toDataURL('image/jpeg', 0.82),
+        label: `${labelPrefix} ${p}`,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -171,7 +204,7 @@ export async function extractLessonFromFile(
     };
   }
 
-  // 3. Tệp Word .docx
+  // 3. Tệp Word .docx (giữ nguyên cả công thức OMML <m:oMath>, bảng biểu <w:tbl> và ảnh raster)
   if (
     nameLower.endsWith('.docx') ||
     file.type ===
@@ -179,14 +212,20 @@ export async function extractLessonFromFile(
   ) {
     const buffer = await file.arrayBuffer();
     const images: ExtractedLessonImage[] = [];
+    let skippedWmfCount = 0;
 
+    // Trích xuất ảnh raster bằng mammoth (bỏ qua WMF/EMF để không chiếm suất ảnh thật)
     const mammothAny = mammoth as any;
     const result = await mammothAny.convertToHtml(
       { arrayBuffer: buffer },
       {
         convertImage: mammothAny.images.imgElement(async (image: any) => {
+          const contentType = String(image.contentType || 'image/png').toLowerCase();
+          if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'].includes(contentType)) {
+            skippedWmfCount++;
+            return { src: '' };
+          }
           const base64 = await image.read('base64');
-          const contentType = image.contentType || 'image/png';
           const dataUrl = `data:${contentType};base64,${base64}`;
           if (images.length < MAX_IMAGES) {
             const idx = images.length + 1;
@@ -202,8 +241,157 @@ export async function extractLessonFromFile(
       }
     );
 
-    const text = htmlToPlainText(result.value).slice(0, MAX_TEXT_CHARS);
-    return { text, images };
+    // Đọc trực tiếp word/document.xml để giữ lại toàn bộ công thức OMML (<m:oMath>) & bảng biến thiên (<w:tbl>)
+    let richDocxText = '';
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = await JSZip.loadAsync(buffer);
+      const docXmlFile = zip.file('word/document.xml');
+      if (docXmlFile) {
+        const xmlStr = await docXmlFile.async('string');
+        const xmlDoc = new DOMParser().parseFromString(xmlStr, 'application/xml');
+
+        const ommlToText = (node: Element): string => {
+          const ln = node.localName;
+          if (ln === 't') return node.textContent || '';
+          if (ln === 'f') {
+            const num = node.getElementsByTagNameNS('*', 'num')[0];
+            const den = node.getElementsByTagNameNS('*', 'den')[0];
+            const nTxt = num ? Array.from(num.childNodes).map((c) => (c.nodeType === 1 ? ommlToText(c as Element) : '')).join('') : '';
+            const dTxt = den ? Array.from(den.childNodes).map((c) => (c.nodeType === 1 ? ommlToText(c as Element) : '')).join('') : '';
+            return `(${nTxt})/(${dTxt})`;
+          }
+          if (ln === 'sSup') {
+            const e = node.getElementsByTagNameNS('*', 'e')[0];
+            const sup = node.getElementsByTagNameNS('*', 'sup')[0];
+            const eTxt = e ? ommlToText(e) : '';
+            const sTxt = sup ? ommlToText(sup) : '';
+            return `${eTxt}^(${sTxt})`;
+          }
+          if (ln === 'sSub') {
+            const e = node.getElementsByTagNameNS('*', 'e')[0];
+            const sub = node.getElementsByTagNameNS('*', 'sub')[0];
+            const eTxt = e ? ommlToText(e) : '';
+            const sTxt = sub ? ommlToText(sub) : '';
+            return `${eTxt}_(${sTxt})`;
+          }
+          if (ln === 'sSubSup') {
+            const e = node.getElementsByTagNameNS('*', 'e')[0];
+            const sub = node.getElementsByTagNameNS('*', 'sub')[0];
+            const sup = node.getElementsByTagNameNS('*', 'sup')[0];
+            return `${e ? ommlToText(e) : ''}_(${sub ? ommlToText(sub) : ''})^(${sup ? ommlToText(sup) : ''})`;
+          }
+          if (ln === 'rad') {
+            const deg = node.getElementsByTagNameNS('*', 'deg')[0];
+            const e = node.getElementsByTagNameNS('*', 'e')[0];
+            const degTxt = deg ? ommlToText(deg).trim() : '';
+            const eTxt = e ? ommlToText(e) : '';
+            return degTxt ? `căn bậc ${degTxt} của (${eTxt})` : `√(${eTxt})`;
+          }
+          if (ln === 'd') {
+            const dPr = node.getElementsByTagNameNS('*', 'dPr')[0];
+            const begChr = dPr?.getElementsByTagNameNS('*', 'begChr')[0]?.getAttribute('m:val') ?? '(';
+            const endChr = dPr?.getElementsByTagNameNS('*', 'endChr')[0]?.getAttribute('m:val') ?? ')';
+            const inner = Array.from(node.childNodes)
+              .filter((c) => c.nodeType === 1 && (c as Element).localName === 'e')
+              .map((c) => ommlToText(c as Element))
+              .join('; ');
+            return `${begChr}${inner}${endChr}`;
+          }
+          if (ln === 'acc') {
+            const chr = node.getElementsByTagNameNS('*', 'chr')[0]?.getAttribute('m:val') || '';
+            const e = node.getElementsByTagNameNS('*', 'e')[0];
+            const eTxt = e ? ommlToText(e) : '';
+            if (chr === '\u20d7' || chr === '→') return `vectơ(${eTxt})`;
+            if (chr === '^' || chr === '̂') return `góc(${eTxt})`;
+            return eTxt;
+          }
+          if (ln === 'm') {
+            const rows = Array.from(node.getElementsByTagNameNS('*', 'mr')).map((mr) =>
+              Array.from(mr.childNodes)
+                .filter((c) => c.nodeType === 1)
+                .map((c) => ommlToText(c as Element))
+                .join(' ; ')
+            );
+            return `{ ${rows.join(' | ')} }`;
+          }
+          let out = '';
+          node.childNodes.forEach((c) => {
+            if (c.nodeType === 1) out += ommlToText(c as Element);
+          });
+          return out;
+        };
+
+        const paragraphToText = (p: Element): string => {
+          let out = '';
+          p.childNodes.forEach((child) => {
+            if (child.nodeType !== 1) return;
+            const el = child as Element;
+            const ln = el.localName;
+            if (ln === 'r') {
+              const tNodes = el.getElementsByTagNameNS('*', 't');
+              for (let i = 0; i < tNodes.length; i++) {
+                out += tNodes[i].textContent || '';
+              }
+              if (el.getElementsByTagNameNS('*', 'tab').length > 0) {
+                out += ' ';
+              }
+            } else if (ln === 'oMath' || ln === 'oMathPara') {
+              out += ` ${ommlToText(el)} `;
+            } else if (ln === 'hyperlink' || ln === 'smartTag' || ln === 'sdt') {
+              out += paragraphToText(el);
+            }
+          });
+          return out.replace(/\s+/g, ' ').trim();
+        };
+
+        const body = xmlDoc.getElementsByTagNameNS('*', 'body')[0];
+        if (body) {
+          const lines: string[] = [];
+          body.childNodes.forEach((child) => {
+            if (child.nodeType !== 1) return;
+            const el = child as Element;
+            if (el.localName === 'p') {
+              const pTxt = paragraphToText(el);
+              if (pTxt) lines.push(pTxt);
+            } else if (el.localName === 'tbl') {
+              const rows = Array.from(el.getElementsByTagNameNS('*', 'tr'));
+              for (const tr of rows) {
+                const cells = Array.from(tr.childNodes)
+                  .filter((c) => c.nodeType === 1 && (c as Element).localName === 'tc')
+                  .map((tc) =>
+                    Array.from((tc as Element).getElementsByTagNameNS('*', 'p'))
+                      .map((p) => paragraphToText(p))
+                      .filter(Boolean)
+                      .join(' ')
+                  );
+                if (cells.some(Boolean)) {
+                  lines.push(`| ${cells.join(' | ')} |`);
+                }
+              }
+            }
+          });
+          richDocxText = lines.join('\n').trim();
+        }
+      }
+    } catch {
+      // Fallback sang mammoth nếu không đọc được XML
+    }
+
+    const fallbackText = htmlToPlainText(result.value);
+    const text = (richDocxText.length >= fallbackText.length ? richDocxText : fallbackText).slice(
+      0,
+      MAX_TEXT_CHARS
+    );
+
+    return {
+      text,
+      images,
+      notice:
+        skippedWmfCount > 0
+          ? `Tệp .docx có ${skippedWmfCount} hình dạng WMF/EMF cũ (trình duyệt không đọc trực tiếp được). Nếu thiếu đồ thị/bảng biến thiên dạng ảnh, thầy/cô lưu tệp sang .pdf rồi tải lại để AI đọc trọn vẹn 100%.`
+          : undefined,
+    };
   }
 
   // 4. Tệp Word cũ .doc

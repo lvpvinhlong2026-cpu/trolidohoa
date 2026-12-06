@@ -441,8 +441,8 @@ export default function AiAssistantPanel({
 
     const roleHeader =
       taskGroup === 'worksheet'
-        ? `Bạn là Chuyên gia Giáo dục nhiều năm kinh nghiệm giảng dạy ${subject} THPT và Chuyên gia Thiết kế phiếu học tập chuẩn Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}).`
-        : `Bạn là Trợ lý AI chuyên môn ${subject} THPT tại Việt Nam (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}), hiểu sâu mọi công thức, ký hiệu từ ảnh chụp hoặc văn bản sao chép.`;
+        ? `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và thiết kế phiếu học tập.`
+        : `Bạn là Chuyên gia Giáo dục bộ môn ${subject} THPT, Chuyên gia giảng dạy theo phương pháp mới, am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và cấu trúc đề thi mới của Bộ GD&ĐT; đồng thời đọc hiểu chính xác mọi công thức, đồ thị, hình vẽ từ ảnh chụp hoặc văn bản.`;
 
     return [
       roleHeader,

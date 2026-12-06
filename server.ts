@@ -215,20 +215,25 @@ async function startServer() {
   // API endpoint proxy to call Gemini (hỗ trợ nhiều API Key xoay vòng & tự dò model)
   app.post("/api/gemini", async (req, res) => {
     try {
-      const { prompt, model = "gemini-3.8-flash", apiKey, imageBase64, temperature, topP } = req.body;
-      if (!prompt && !imageBase64) {
+      const { prompt, model = "gemini-3.8-flash", apiKey, imageBase64, pdfBase64, temperature, topP } = req.body;
+      if (!prompt && !imageBase64 && !pdfBase64) {
         return res.status(400).json({ error: "Vui lòng truyền dữ liệu đầu vào." });
       }
 
       let contents: any = prompt;
-      if (imageBase64) {
-        const match = imageBase64.match(/^data:([^;]+);base64,/);
-        const mimeType = match ? match[1] : "image/jpeg";
-        const data = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
-        contents = [
-          { text: prompt || "Phân tích hình ảnh này:" },
-          { inlineData: { mimeType, data } }
-        ];
+      if (imageBase64 || pdfBase64) {
+        const partsList: any[] = [{ text: prompt || "Phân tích tài liệu này:" }];
+        if (pdfBase64 && typeof pdfBase64 === "string") {
+          const pdfData = pdfBase64.includes(",") ? pdfBase64.split(",")[1] : pdfBase64;
+          partsList.push({ inlineData: { mimeType: "application/pdf", data: pdfData } });
+        }
+        if (imageBase64 && typeof imageBase64 === "string") {
+          const match = imageBase64.match(/^data:([^;]+);base64,/);
+          const mimeType = match ? match[1] : "image/jpeg";
+          const data = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
+          partsList.push({ inlineData: { mimeType, data } });
+        }
+        contents = partsList;
       }
 
       const keysToTry = parseServerApiKeys(apiKey);
@@ -253,7 +258,7 @@ async function startServer() {
                 config: {
                   temperature: typeof temperature === 'number' ? temperature : 0.7,
                   topP: typeof topP === 'number' ? topP : undefined,
-                  maxOutputTokens: 8192,
+                  maxOutputTokens: 16384,
                 }
               });
 
