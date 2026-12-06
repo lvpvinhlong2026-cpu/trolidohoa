@@ -346,6 +346,70 @@ function layoutMcqOptions(opts: ParsedOptionLine[]): {
 }
 
 /**
+ * Chuyển đổi mã SVG hình vẽ hình học sang chuỗi base64 PNG nền trắng độ phân giải cao (3x) để chèn vào Word.
+ */
+async function svgMarkupToPngBase64(svgMarkup: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      let width = 320;
+      let height = 220;
+      const vbMatch = svgMarkup.match(/viewBox\s*=\s*["']\s*([\d.-]+)[\s,]+([\d.-]+)[\s,]+([\d.-]+)[\s,]+([\d.-]+)\s*["']/i);
+      if (vbMatch) {
+        const vbW = Number(vbMatch[3]);
+        const vbH = Number(vbMatch[4]);
+        if (vbW > 0 && vbH > 0) {
+          width = vbW;
+          height = vbH;
+        }
+      }
+
+      const normalizedSvg = /xmlns\s*=/.test(svgMarkup)
+        ? svgMarkup
+        : svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      const svgBlob = new Blob([normalizedSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth > 0 ? img.naturalWidth : width;
+          const h = img.naturalHeight > 0 ? img.naturalHeight : height;
+          const scale = 3;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(url);
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.scale(scale, scale);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/png');
+          URL.revokeObjectURL(url);
+          resolve(dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl);
+        } catch {
+          URL.revokeObjectURL(url);
+          resolve(null);
+        }
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+
+      img.src = url;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
  * Chèn nội dung do AI soạn vào Word, hỗ trợ gạch chân đáp án đúng, cân chỉnh phương án A/B/C/D (1, 2 hoặc 4 dòng)
  * và tự động vẽ hình minh họa 300 DPI.
  */
@@ -367,9 +431,18 @@ export async function insertAiContentIntoWord(
     uploadedImages.map((img) => [img.id.toLowerCase(), img.dataUrl])
   );
 
-  // Tách các phương án bị dính trên cùng 1 dòng (vd: "đúng hay sai?a) ..." hoặc "... (Đúng)b) ...")
-  const preprocessed = rawContent
+  // Tách các khối [VẼ_HÌNH: <svg>...</svg>] nhiều dòng thành placeholder 1 dòng để chèn ảnh vào Word
+  const svgBlocks: string[] = [];
+  const withSvgPlaceholders = rawContent
     .replace(/\r\n/g, '\n')
+    .replace(/\[(?:VẼ_HÌNH|VE_HINH)\s*:\s*(<svg[\s\S]*?<\/svg>)\s*\]/gi, (_m, svgCode) => {
+      const idx = svgBlocks.length;
+      svgBlocks.push(svgCode);
+      return `\n[SVG_HÌNH_${idx}]\n`;
+    });
+
+  // Tách các phương án bị dính trên cùng 1 dòng (vd: "đúng hay sai?a) ..." hoặc "... (Đúng)b) ...")
+  const preprocessed = withSvgPlaceholders
     .replace(/([^\n])\s*(\*?[A-D]\.\s+)/g, '$1\n$2')
     .replace(/([^\n])\s*(\*?[a-d]\)\s+)/g, '$1\n$2');
 
@@ -415,6 +488,37 @@ export async function insertAiContentIntoWord(
               imagesInserted += 1;
             } catch {
               // Bỏ qua lỗi chèn ảnh để không làm mất nội dung sau
+            }
+          }
+          continue;
+        }
+
+        // Kiểm tra thẻ hình vẽ SVG: [SVG_HÌNH_0]
+        const svgMatch = line.match(/^\s*\[SVG_HÌNH_(\d+)\]\s*$/i);
+        if (svgMatch) {
+          const svgIdx = Number(svgMatch[1]);
+          const svgCode = svgBlocks[svgIdx];
+          if (svgCode) {
+            try {
+              const base64 = await svgMarkupToPngBase64(svgCode);
+              if (base64) {
+                const imgPara = cursor.insertParagraph('', window.Word.InsertLocation.after);
+                imgPara.alignment = window.Word.Alignment?.centered ?? 'Centered';
+                imgPara.spaceBefore = 4;
+                imgPara.spaceAfter = 6;
+                const imgRange = imgPara.getRange(window.Word.RangeLocation.start);
+                const pic = imgRange.insertInlinePictureFromBase64(base64, window.Word.InsertLocation.start);
+                if (widthCm > 0) {
+                  pic.lockAspectRatio = true;
+                  pic.width = Math.round(widthCm * 28.3465);
+                }
+                await context.sync();
+                cursor = imgPara.getRange(window.Word.RangeLocation.end);
+                hasInsertedAny = true;
+                imagesInserted += 1;
+              }
+            } catch {
+              // Bỏ qua lỗi render SVG để không làm mất nội dung sau
             }
           }
           continue;
@@ -511,6 +615,7 @@ export async function insertAiContentIntoWord(
 
         const isQuestionHeader = /^(?:Câu|Bài)\s+\d+[\.:]?/i.test(line);
         const isOptionLine = /^[A-Da-d][\.\)]\s+/.test(line);
+        const isDottedLine = /^\.{10,}$/.test(line.trim());
 
         // Nếu chọn Equation Word (OMML), dùng OOXML để chèn từng đoạn chuẩn đẹp
         if (formulaMode === 'omml') {
@@ -519,8 +624,8 @@ export async function insertAiContentIntoWord(
               underlineLabel: isCorrectLine && underlineCorrect,
               boldPrefix: isQuestionHeader || isOptionLine,
               indentLeftTwips: isOptionLine ? 280 : 0,
-              spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : 0,
-              spaceAfterTwips: isOptionLine ? 40 : 60,
+              spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : isDottedLine ? 20 : 0,
+              spaceAfterTwips: isOptionLine ? 40 : isDottedLine ? 80 : 60,
             });
             const ooxmlRange = hasInsertedAny
               ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
