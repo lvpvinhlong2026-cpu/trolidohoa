@@ -27,10 +27,17 @@ import {
 } from '../utils/lessonFileExtractor';
 import MathJaxRenderer from '../components/MathJaxRenderer';
 import ImageCropModal from '../components/ImageCropModal';
+import {
+  DEFAULT_GEMINI_MODELS,
+  discoverDirectModels,
+  formatFriendlyGeminiError,
+  INVALID_LEGACY_MODELS,
+  isQuotaError,
+  readStoredApiKeys,
+  STORAGE_KEYS_ID,
+  STORAGE_MODEL_ID,
+} from '../utils/geminiClientHelpers';
 import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge';
-
-const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
-const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
 
 type TaskGroup = 'exam' | 'similar' | 'full_exam' | 'worksheet';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
@@ -49,6 +56,7 @@ interface AiAssistantPanelProps {
   widthCm: number;
   lockedTaskGroup?: TaskGroup;
   hideAttachmentButtons?: boolean;
+  hideSubjectGrade?: boolean;
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
   onToast: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -94,6 +102,7 @@ export default function AiAssistantPanel({
   widthCm,
   lockedTaskGroup,
   hideAttachmentButtons = false,
+  hideSubjectGrade = true,
   renderVisualBlob,
   onToast,
 }: AiAssistantPanelProps) {
@@ -135,19 +144,14 @@ export default function AiAssistantPanel({
   const [croppingImage, setCroppingImage] = useState<ExtractedLessonImage | null>(null);
 
   const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
-  const [apiKeysText, setApiKeysText] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS_ID) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [apiKeysText, setApiKeysText] = useState<string>(() => readStoredApiKeys());
 
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
   const [renderedFigures, setRenderedFigures] = useState<RenderedFigure[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorIsQuota, setErrorIsQuota] = useState<boolean>(false);
 
   const handleSaveApiKeys = (value: string) => {
     setApiKeysText(value);
@@ -439,8 +443,11 @@ export default function AiAssistantPanel({
         ? `Nhiệm vụ: Từ nội dung bài học đính kèm (văn bản/hình ảnh), hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh gồm 2 phần (Phần I: Kiến thức trọng tâm; Phần II: Các ví dụ minh họa) cho học sinh từ trung bình yếu trở lên theo chương trình GDPT 2018.`
         : `Nhiệm vụ: ${TASK_LABELS[taskGroup]}. Định dạng đầu ra BẮT BUỘC: ${TEMPLATE_LABELS[template]}.`;
 
-    const roleHeader =
-      taskGroup === 'worksheet'
+    const roleHeader = hideSubjectGrade
+      ? taskGroup === 'worksheet'
+        ? 'Bạn là Chuyên gia Giáo dục tùy theo bộ môn và khối lớp trong tài liệu đính kèm, Chuyên gia giảng dạy theo phương pháp mới (phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 và thiết kế phiếu học tập.'
+        : 'Bạn là Chuyên gia Giáo dục tùy theo bộ môn và khối lớp trong yêu cầu, Chuyên gia giảng dạy theo phương pháp mới, am hiểu sâu sắc Chương trình GDPT 2018 và cấu trúc đề thi mới của Bộ GD&ĐT; đồng thời đọc hiểu chính xác mọi công thức, đồ thị, hình vẽ từ ảnh chụp hoặc văn bản.'
+      : taskGroup === 'worksheet'
         ? `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và thiết kế phiếu học tập.`
         : `Bạn là Chuyên gia Giáo dục bộ môn ${subject} THPT, Chuyên gia giảng dạy theo phương pháp mới, am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và cấu trúc đề thi mới của Bộ GD&ĐT; đồng thời đọc hiểu chính xác mọi công thức, đồ thị, hình vẽ từ ảnh chụp hoặc văn bản.`;
 
@@ -448,7 +455,9 @@ export default function AiAssistantPanel({
       roleHeader,
       taskInstruction,
       'Quy tắc trình bày:',
-      `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
+      hideSubjectGrade
+        ? '- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa theo Chương trình GDPT 2018 phù hợp với nội dung bài học / yêu cầu.'
+        : `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
       '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, loại hàm số, nội dung cần hỏi, mức độ Biết / Hiểu / Vận dụng), không tự ý đổi sang dạng câu hỏi khác:',
@@ -491,15 +500,10 @@ export default function AiAssistantPanel({
       parts.push({ inlineData: { mimeType, data } });
     }
 
-    const invalidLegacyModels = new Set([
-      'gemini-3.8-flash',
-      'gemini-3.5-flash',
-      'gemini-3.5-flash-lite',
-    ]);
     let cachedModel = '';
     try {
       const stored = localStorage.getItem(STORAGE_MODEL_ID) || '';
-      cachedModel = invalidLegacyModels.has(stored) ? '' : stored;
+      cachedModel = INVALID_LEGACY_MODELS.has(stored) ? '' : stored;
       if (!cachedModel && stored) {
         localStorage.removeItem(STORAGE_MODEL_ID);
       }
@@ -508,13 +512,7 @@ export default function AiAssistantPanel({
     }
 
     const models = Array.from(
-      new Set([
-        cachedModel,
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-3-flash-preview',
-      ].filter(Boolean))
+      new Set([cachedModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))
     );
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
     const maxOutputTokens = isHeavyTask ? 8192 : 4096;
@@ -523,12 +521,11 @@ export default function AiAssistantPanel({
     const deadKeys = new Set<string>();
     let lastErr = '';
 
-    for (const key of keys) {
-      if (deadKeys.has(key)) continue;
-      for (const model of models) {
+    const tryModelsForKey = async (key: string, modelList: string[]): Promise<string | null> => {
+      for (const model of modelList) {
         if (deadModels.has(model) || deadKeys.has(key)) continue;
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
-        const attemptConfigs: (Record<string, any> | null)[] = supportsThinking
+        const attemptConfigs: Record<string, any>[] = supportsThinking
           ? [
               {
                 temperature: 0.3,
@@ -540,7 +537,6 @@ export default function AiAssistantPanel({
           : [{ temperature: 0.3, maxOutputTokens }];
 
         for (const genConfig of attemptConfigs) {
-          if (!genConfig) continue;
           const reqController = new AbortController();
           const reqTimer = setTimeout(() => reqController.abort(), perReqTimeoutMs);
           try {
@@ -577,11 +573,25 @@ export default function AiAssistantPanel({
             }
             if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
               deadModels.add(model);
+              if (cachedModel === model) {
+                try {
+                  localStorage.removeItem(STORAGE_MODEL_ID);
+                } catch {
+                  // ignore
+                }
+              }
+            } else if (r.status === 429 || isQuotaError(errMsg)) {
+              if (cachedModel === model) {
+                try {
+                  localStorage.removeItem(STORAGE_MODEL_ID);
+                } catch {
+                  // ignore
+                }
+              }
             } else if (
               r.status === 401 ||
               r.status === 403 ||
-              r.status === 429 ||
-              /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
             ) {
               deadKeys.add(key);
             }
@@ -594,6 +604,21 @@ export default function AiAssistantPanel({
           }
         }
       }
+      return null;
+    };
+
+    for (const key of keys) {
+      if (deadKeys.has(key)) continue;
+      const directResult = await tryModelsForKey(key, models);
+      if (directResult) return directResult;
+
+      if (!deadKeys.has(key)) {
+        const discovered = await discoverDirectModels(key, new Set(models), 6);
+        if (discovered.length > 0) {
+          const discoveredResult = await tryModelsForKey(key, discovered);
+          if (discoveredResult) return discoveredResult;
+        }
+      }
     }
 
     throw new Error(`Không gọi được Gemini AI: ${lastErr}`);
@@ -603,15 +628,22 @@ export default function AiAssistantPanel({
     if (!prompt.trim() && !refImageDataUrl && !refText.trim()) {
       const msg = 'Vui lòng dán câu hỏi gốc, chọn ảnh hoặc nhập yêu cầu.';
       setErrorMsg(msg);
+      setErrorIsQuota(false);
       onToast(msg, 'error');
       return;
     }
 
     setErrorMsg(null);
+    setErrorIsQuota(false);
     setIsGenerating(true);
     const fullPrompt = buildSystemPrompt();
 
+    let directAttempted = false;
+    let directFailedWithNetwork = false;
+    let directQuotaErr = '';
+
     if (parsedKeysCount > 0) {
+      directAttempted = true;
       try {
         const directText = await callGeminiDirectFallback(fullPrompt);
         const resolved = await resolveAiAutoCrops(directText, extractedImages);
@@ -622,10 +654,16 @@ export default function AiAssistantPanel({
         return;
       } catch (directErr: any) {
         const errText = directErr?.message || String(directErr);
-        // Chỉ fallback sang /api/gemini nếu gọi trực tiếp bị chặn mạng/CORS; nếu lỗi API Key/timeout thì báo ngay
-        if (!/failed to fetch|network|cors/i.test(errText)) {
-          setErrorMsg(errText);
-          onToast(errText, 'error');
+        if (/failed to fetch|network|cors/i.test(errText)) {
+          directFailedWithNetwork = true;
+        } else if (isQuotaError(errText)) {
+          // Key người dùng đã hết hạn mức: thử dự phòng qua máy chủ /api/gemini (GEMINI_API_KEY của hệ thống)
+          directQuotaErr = errText;
+        } else {
+          const formatted = formatFriendlyGeminiError(errText);
+          setErrorMsg(formatted.message);
+          setErrorIsQuota(formatted.isQuota);
+          onToast(formatted.message, 'error');
           setIsGenerating(false);
           return;
         }
@@ -636,6 +674,12 @@ export default function AiAssistantPanel({
     const timeoutMs = isHeavyTask ? 120000 : 60000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const imagesForServer =
+      extractedImages.length > 0
+        ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
+        : refImageDataUrl
+        ? [refImageDataUrl]
+        : [];
 
     try {
       const res = await fetch('/api/gemini', {
@@ -645,8 +689,9 @@ export default function AiAssistantPanel({
         body: JSON.stringify({
           prompt: fullPrompt,
           model: 'gemini-2.5-flash',
-          apiKey: apiKeysText.trim() || undefined,
-          imageBase64: refImageDataUrl || undefined,
+          apiKey: !directQuotaErr && apiKeysText.trim() ? apiKeysText.trim() : undefined,
+          imageBase64: imagesForServer[0] || undefined,
+          imagesBase64: imagesForServer.length > 0 ? imagesForServer : undefined,
           temperature: 0.3,
           maxOutputTokens: isHeavyTask ? 8192 : 4096,
         }),
@@ -668,7 +713,11 @@ export default function AiAssistantPanel({
         return;
       }
 
-      if (!data || res.status === 404 || res.status === 504) {
+      if (
+        (!data || res.status === 404 || res.status === 504) &&
+        parsedKeysCount > 0 &&
+        (!directAttempted || directFailedWithNetwork)
+      ) {
         const directText = await callGeminiDirectFallback(fullPrompt);
         const resolved = await resolveAiAutoCrops(directText, extractedImages);
         setResultText(resolved.processedText);
@@ -677,14 +726,16 @@ export default function AiAssistantPanel({
         return;
       }
 
-      throw new Error(data?.error || `Lỗi máy chủ (${res.status}).`);
+      throw new Error(directQuotaErr || data?.error || `Lỗi máy chủ (${res.status}).`);
     } catch (err: any) {
-      const msg =
+      const rawMsg =
         err?.name === 'AbortError'
           ? `Quá thời gian chờ (${Math.round(timeoutMs / 1000)}s). Hãy thử lại hoặc giảm số câu.`
-          : err?.message || 'Không thể kết nối tới AI.';
-      setErrorMsg(msg);
-      onToast(msg, 'error');
+          : directQuotaErr || err?.message || 'Không thể kết nối tới AI.';
+      const formatted = formatFriendlyGeminiError(rawMsg);
+      setErrorMsg(formatted.message);
+      setErrorIsQuota(formatted.isQuota);
+      onToast(formatted.message, 'error');
     } finally {
       clearTimeout(timer);
       setIsGenerating(false);
@@ -829,68 +880,76 @@ export default function AiAssistantPanel({
         )}
 
         {/* Nhóm việc, Mẫu, Môn & Lớp (KNTT THPT) */}
-        <div
-          className={`grid gap-1.5 ${
-            lockedTaskGroup === 'worksheet' ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
-          }`}
-        >
-          {!lockedTaskGroup && (
-            <select
-              value={taskGroup}
-              onChange={(e) => setTaskGroup(e.target.value as TaskGroup)}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
-            >
-              {Object.entries(TASK_LABELS)
-                .filter(([k]) => k !== 'worksheet')
-                .map(([k, label]) => (
+        {(!lockedTaskGroup || !hideSubjectGrade) && (
+          <div
+            className={`grid gap-1.5 ${
+              lockedTaskGroup === 'worksheet' || hideSubjectGrade
+                ? 'grid-cols-2'
+                : 'grid-cols-2 sm:grid-cols-4'
+            }`}
+          >
+            {!lockedTaskGroup && (
+              <select
+                value={taskGroup}
+                onChange={(e) => setTaskGroup(e.target.value as TaskGroup)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+              >
+                {Object.entries(TASK_LABELS)
+                  .filter(([k]) => k !== 'worksheet')
+                  .map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            {!lockedTaskGroup && (
+              <select
+                value={template}
+                disabled={taskGroup === 'full_exam' || taskGroup === 'worksheet'}
+                onChange={(e) => setTemplate(e.target.value as QuestionTemplate)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium disabled:opacity-50"
+              >
+                {Object.entries(TEMPLATE_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
                     {label}
                   </option>
                 ))}
-            </select>
-          )}
+              </select>
+            )}
 
-          {!lockedTaskGroup && (
-            <select
-              value={template}
-              disabled={taskGroup === 'full_exam' || taskGroup === 'worksheet'}
-              onChange={(e) => setTemplate(e.target.value as QuestionTemplate)}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium disabled:opacity-50"
-            >
-              {Object.entries(TEMPLATE_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          )}
+            {!hideSubjectGrade && (
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+                title="Môn học (Kết nối tri thức với cuộc sống)"
+              >
+                {SUBJECT_OPTIONS.map((subj) => (
+                  <option key={subj} value={subj}>
+                    Môn: {subj}
+                  </option>
+                ))}
+              </select>
+            )}
 
-          <select
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
-            title="Môn học (Kết nối tri thức với cuộc sống)"
-          >
-            {SUBJECT_OPTIONS.map((subj) => (
-              <option key={subj} value={subj}>
-                Môn: {subj}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={grade}
-            onChange={(e) => setGrade(e.target.value)}
-            className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
-            title="Lớp THPT (Kết nối tri thức với cuộc sống)"
-          >
-            {GRADE_OPTIONS.map((g) => (
-              <option key={g} value={g}>
-                Lớp {g} (KNTT)
-              </option>
-            ))}
-          </select>
-        </div>
+            {!hideSubjectGrade && (
+              <select
+                value={grade}
+                onChange={(e) => setGrade(e.target.value)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+                title="Lớp THPT (Kết nối tri thức với cuộc sống)"
+              >
+                {GRADE_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                    Lớp {g} (KNTT)
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
 
         {/* Tùy chọn riêng cho Phiếu học tập */}
         {taskGroup === 'worksheet' && (
@@ -1206,6 +1265,7 @@ export default function AiAssistantPanel({
               setResultText('');
               setRenderedFigures([]);
               setErrorMsg(null);
+              setErrorIsQuota(false);
             }}
             className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
             title="Xóa kết quả"
@@ -1215,8 +1275,31 @@ export default function AiAssistantPanel({
         </div>
 
         {errorMsg && (
-          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] leading-snug">
-            <b>Lỗi:</b> {errorMsg}
+          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] leading-snug break-words [overflow-wrap:anywhere] space-y-1.5">
+            <div>
+              <b>Lỗi:</b> {errorMsg}
+            </div>
+            {errorIsQuota && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowApiKeys(true)}
+                  className="px-2 py-1 rounded bg-white border border-rose-300 hover:bg-rose-100 text-rose-800 font-semibold flex items-center gap-1 transition-colors"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  <span>Mở ô nhập thêm API Key dự phòng</span>
+                </button>
+                <a
+                  href="https://aistudio.google.com/app/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0d7377] font-semibold"
+                >
+                  <span>Lấy API Key miễn phí</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              </div>
+            )}
           </div>
         )}
       </div>

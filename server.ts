@@ -174,8 +174,10 @@ async function startServer() {
   const DEFAULT_SERVER_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3-flash-preview",
     "gemini-2.0-flash",
-    "gemini-3-flash-preview"
+    "gemini-2.0-flash-lite",
   ];
 
   function isValidServerModel(name?: unknown): name is string {
@@ -228,6 +230,12 @@ async function startServer() {
     return Array.from(new Set(keys));
   }
 
+  function getServerModelSortTier(name: string): number {
+    if (/gemini/i.test(name) && /flash/i.test(name)) return 0;
+    if (/gemini/i.test(name)) return 1;
+    return 2;
+  }
+
   async function discoverLiveGeminiModels(effectiveKey: string): Promise<string[]> {
     try {
       const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(effectiveKey)}`);
@@ -238,15 +246,14 @@ async function startServer() {
           Array.isArray(m.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes("generateContent") &&
           typeof m.name === "string" &&
-          m.name.includes("gemini") &&
-          !/embedding|imagen|veo|tts|aqa|robotics|computer-use|audio|live/i.test(m.name)
+          /(?:gemini|gemma-3-(?:27b|12b)-it)/i.test(m.name) &&
+          !/embedding|imagen|veo|tts|aqa|robotics|computer-use|audio|live|deep-research|nano/i.test(m.name)
         )
         .map((m: any) => m.name.replace(/^models\//, ""))
         .filter((name: string) => !INVALID_LEGACY_MODELS.has(name));
       models.sort((a, b) => {
-        const aFlash = /flash/i.test(a) ? 0 : 1;
-        const bFlash = /flash/i.test(b) ? 0 : 1;
-        if (aFlash !== bFlash) return aFlash - bFlash;
+        const tierDiff = getServerModelSortTier(a) - getServerModelSortTier(b);
+        if (tierDiff !== 0) return tierDiff;
         return b.localeCompare(a, undefined, { numeric: true });
       });
       return models;
@@ -365,7 +372,10 @@ async function startServer() {
                   return 'DONE';
                 }
                 console.warn(`Lỗi stream model ${modelName} (key ...${currentKey.slice(-4)}):`, msg);
-                if (workingModelCache[currentKey] === modelName && /404|not found|no longer available/i.test(msg)) {
+                if (
+                  workingModelCache[currentKey] === modelName &&
+                  /404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)
+                ) {
                   delete workingModelCache[currentKey];
                 }
                 allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
@@ -375,7 +385,7 @@ async function startServer() {
                 if (/thinking/i.test(msg) && cfg.thinkingConfig) {
                   continue;
                 }
-                if (!/404|not found|no longer available/i.test(msg)) {
+                if (!/404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)) {
                   await new Promise(r => setTimeout(r, 250));
                 }
                 break;
@@ -402,7 +412,7 @@ async function startServer() {
           if (firstStatus === 'INVALID_KEY') continue;
 
           const liveModels = await discoverLiveGeminiModels(currentKey);
-          const fallbackPool = liveModels.filter(m => !MODELS_POOL.includes(m)).slice(0, 5);
+          const fallbackPool = liveModels.filter(m => !MODELS_POOL.includes(m)).slice(0, 6);
           if (fallbackPool.length > 0) {
             const fallbackStatus = await tryStreamPool(currentKey, fallbackPool);
             if (fallbackStatus === 'DONE') return;
@@ -456,7 +466,10 @@ async function startServer() {
               } catch (err: any) {
                 const msg = err?.message || String(err);
                 console.warn(`Lỗi khi gọi model ${modelName} (key ...${currentKey.slice(-4)}):`, msg);
-                if (workingModelCache[currentKey] === modelName && /404|not found|no longer available/i.test(msg)) {
+                if (
+                  workingModelCache[currentKey] === modelName &&
+                  /404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)
+                ) {
                   delete workingModelCache[currentKey];
                 }
                 allErrors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
@@ -466,7 +479,7 @@ async function startServer() {
                 if (/thinking/i.test(msg) && cfg.thinkingConfig) {
                   continue;
                 }
-                if (!/404|not found|no longer available/i.test(msg)) {
+                if (!/404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)) {
                   await new Promise(r => setTimeout(r, 250));
                 }
                 break;
@@ -480,7 +493,7 @@ async function startServer() {
         if (firstRes) return res.json(firstRes);
 
         const liveModels = await discoverLiveGeminiModels(currentKey);
-        const fallbackPool = liveModels.filter(m => !MODELS_POOL.includes(m)).slice(0, 5);
+        const fallbackPool = liveModels.filter(m => !MODELS_POOL.includes(m)).slice(0, 6);
         if (fallbackPool.length > 0) {
           const discoveredRes = await tryPool(fallbackPool);
           if (discoveredRes) return res.json(discoveredRes);

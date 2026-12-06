@@ -50,6 +50,7 @@ export default function AiExamWorkspaceTab({ mode = 'ai_exam' }: AiExamWorkspace
         <WorksheetBuilderPanel
           isWordHost={false}
           widthCm={8}
+          hideSubjectGrade
           renderVisualBlob={handleRenderVisualBlob}
           onToast={showToast}
         />
@@ -57,6 +58,7 @@ export default function AiExamWorkspaceTab({ mode = 'ai_exam' }: AiExamWorkspace
         <AiAssistantPanel
           isWordHost={false}
           widthCm={8}
+          hideSubjectGrade
           renderVisualBlob={handleRenderVisualBlob}
           onToast={showToast}
         />

@@ -3,8 +3,10 @@ import { GoogleGenAI } from '@google/genai';
 const DEFAULT_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.1-flash-lite-preview',
   'gemini-3-flash-preview',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
 ];
 
 const INVALID_LEGACY_MODELS = new Set([
@@ -35,6 +37,12 @@ function extractTextFromResponse(resp: any): string {
   return typeof resp?.text === 'string' ? resp.text : '';
 }
 
+function getModelSortTier(name: string): number {
+  if (/gemini/i.test(name) && /flash/i.test(name)) return 0;
+  if (/gemini/i.test(name)) return 1;
+  return 2;
+}
+
 async function discoverModels(apiKey: string): Promise<string[]> {
   try {
     const r = await fetch(
@@ -49,15 +57,16 @@ async function discoverModels(apiKey: string): Promise<string[]> {
           Array.isArray(m.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes('generateContent') &&
           typeof m.name === 'string' &&
-          /gemini/i.test(m.name) &&
-          !/embedding|imagen|veo|tts|aqa|robotics|computer-use|audio|live/i.test(m.name)
+          /(?:gemini|gemma-3-(?:27b|12b)-it)/i.test(m.name) &&
+          !/embedding|imagen|veo|tts|aqa|robotics|computer-use|audio|live|deep-research|nano/i.test(
+            m.name
+          )
       )
       .map((m: any) => String(m.name).replace(/^models\//, ''))
       .filter((name: string) => !INVALID_LEGACY_MODELS.has(name))
       .sort((a: string, b: string) => {
-        const aFlash = /flash/i.test(a) ? 0 : 1;
-        const bFlash = /flash/i.test(b) ? 0 : 1;
-        if (aFlash !== bFlash) return aFlash - bFlash;
+        const tierDiff = getModelSortTier(a) - getModelSortTier(b);
+        if (tierDiff !== 0) return tierDiff;
         return b.localeCompare(a, undefined, { numeric: true });
       });
   } catch {
@@ -240,7 +249,10 @@ export default async function handler(req: any, res: any) {
                 return 'DONE';
               }
               errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-              if (cachedWorkingModel === modelName && /404|not found|no longer available/i.test(msg)) {
+              if (
+                cachedWorkingModel === modelName &&
+                /404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)
+              ) {
                 cachedWorkingModel = null;
               }
               if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
@@ -261,7 +273,7 @@ export default async function handler(req: any, res: any) {
         if (firstStatus === 'INVALID_KEY') continue;
 
         const discovered = await discoverModels(currentKey);
-        const fallbackPool = discovered.filter((m) => !modelsPool.includes(m)).slice(0, 5);
+        const fallbackPool = discovered.filter((m) => !modelsPool.includes(m)).slice(0, 6);
         if (fallbackPool.length > 0) {
           const fallbackStatus = await tryStreamModels(client, currentKey, fallbackPool);
           if (fallbackStatus === 'DONE') return;
@@ -297,7 +309,10 @@ export default async function handler(req: any, res: any) {
             } catch (err: any) {
               const msg = err?.message || String(err);
               errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-              if (cachedWorkingModel === modelName && /404|not found|no longer available/i.test(msg)) {
+              if (
+                cachedWorkingModel === modelName &&
+                /404|not found|no longer available|429|quota|rate limit|exceeded|resource_exhausted/i.test(msg)
+              ) {
                 cachedWorkingModel = null;
               }
               if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
@@ -316,7 +331,7 @@ export default async function handler(req: any, res: any) {
       if (firstText) return res.status(200).json({ text: firstText });
 
       const discovered = await discoverModels(currentKey);
-      const fallbackPool = discovered.filter((m) => !modelsPool.includes(m)).slice(0, 5);
+      const fallbackPool = discovered.filter((m) => !modelsPool.includes(m)).slice(0, 6);
       if (fallbackPool.length > 0) {
         const fallbackText = await tryModels(fallbackPool);
         if (fallbackText && fallbackText !== 'INVALID_KEY') {

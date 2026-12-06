@@ -1139,6 +1139,7 @@ export default function WordAddinApp() {
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
             hideAttachmentButtons
+            hideSubjectGrade
             renderVisualBlob={renderVisualBlob}
             onToast={showToast}
           />
@@ -1149,6 +1150,7 @@ export default function WordAddinApp() {
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
             hidePasteButton
+            hideSubjectGrade
             renderVisualBlob={renderVisualBlob}
             onToast={showToast}
           />

@@ -26,15 +26,18 @@ import {
 } from '../utils/lessonFileExtractor';
 import { convertLatexToUnicode } from '../utils/examTools';
 import { renderAiVisualAsset } from '../utils/aiVisualRenderer';
+import {
+  DEFAULT_GEMINI_MODELS,
+  discoverDirectModels,
+  formatFriendlyGeminiError,
+  INVALID_LEGACY_MODELS,
+  isQuotaError,
+  readStoredApiKeys,
+  STORAGE_KEYS_ID,
+  STORAGE_MODEL_ID,
+} from '../utils/geminiClientHelpers';
 import { insertAiContentIntoWord } from './officeBridge';
 
-const STORAGE_KEYS_ID = 'tro_li_do_hoa_gemini_keys';
-const STORAGE_MODEL_ID = 'tro_li_do_hoa_working_model';
-const INVALID_LEGACY_MODELS = new Set([
-  'gemini-3.8-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-]);
 const DOTTED_LINE =
   '................................................................................';
 
@@ -80,6 +83,7 @@ interface WorksheetBuilderPanelProps {
   isWordHost: boolean;
   widthCm: number;
   hidePasteButton?: boolean;
+  hideSubjectGrade?: boolean;
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
   onToast: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -88,6 +92,7 @@ export default function WorksheetBuilderPanel({
   isWordHost,
   widthCm,
   hidePasteButton = false,
+  hideSubjectGrade = true,
   renderVisualBlob,
   onToast,
 }: WorksheetBuilderPanelProps) {
@@ -111,13 +116,7 @@ export default function WorksheetBuilderPanel({
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
 
   const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
-  const [apiKeysText, setApiKeysText] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEYS_ID) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [apiKeysText, setApiKeysText] = useState<string>(() => readStoredApiKeys());
 
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
@@ -130,6 +129,7 @@ export default function WorksheetBuilderPanel({
   >([]);
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorIsQuota, setErrorIsQuota] = useState<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -290,8 +290,12 @@ export default function WorksheetBuilderPanel({
         ? lessonImages.map((img) => `${img.tag} (${img.label})`).join(', ')
         : '';
 
+    const roleLine = hideSubjectGrade
+      ? 'Bạn là Chuyên gia Giáo dục tùy theo bộ môn và khối lớp trong tài liệu đính kèm, Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 và Chuyên gia Thiết kế Phiếu học tập.'
+      : `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và Chuyên gia Thiết kế Phiếu học tập.`;
+
     return [
-      `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và Chuyên gia Thiết kế Phiếu học tập.`,
+      roleLine,
       'Nhiệm vụ: Dựa vào nội dung bài học / sách giáo khoa đính kèm bên dưới, hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh, khoa học và dễ hiểu dành cho HỌC SINH TỪ TRUNG BÌNH YẾU TRỞ LÊN đều có thể tự đọc, làm theo và hoàn thành được.',
       'Yêu cầu thiết kế BẮT BUỘC:',
       '- Ngôn ngữ gần gũi, trình bày mạch lạc, chia nhỏ các bước tư duy để học sinh trung bình yếu không bị ngợp.',
@@ -365,23 +369,17 @@ export default function WorksheetBuilderPanel({
     }
 
     const models = Array.from(
-      new Set(
-        [
-          cachedModel,
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.0-flash',
-          'gemini-3-flash-preview',
-        ].filter(Boolean)
-      )
+      new Set([cachedModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))
     );
     const deadModels = new Set<string>();
     const deadKeys = new Set<string>();
     let lastErr = '';
 
-    for (const key of keys) {
-      if (deadKeys.has(key) || outerSignal.aborted) continue;
-      for (const model of models) {
+    const tryModelsForKey = async (
+      key: string,
+      modelList: string[]
+    ): Promise<string | null> => {
+      for (const model of modelList) {
         if (deadModels.has(model) || deadKeys.has(key) || outerSignal.aborted) continue;
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
         const attemptConfigs: Record<string, any>[] = supportsThinking
@@ -444,11 +442,25 @@ export default function WorksheetBuilderPanel({
               }
               if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
                 deadModels.add(model);
+                if (cachedModel === model) {
+                  try {
+                    localStorage.removeItem(STORAGE_MODEL_ID);
+                  } catch {
+                    // ignore
+                  }
+                }
+              } else if (r.status === 429 || isQuotaError(errMsg)) {
+                if (cachedModel === model) {
+                  try {
+                    localStorage.removeItem(STORAGE_MODEL_ID);
+                  } catch {
+                    // ignore
+                  }
+                }
               } else if (
                 r.status === 401 ||
                 r.status === 403 ||
-                r.status === 429 ||
-                /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+                /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
               ) {
                 deadKeys.add(key);
               }
@@ -542,11 +554,25 @@ export default function WorksheetBuilderPanel({
             }
             if (rFallback.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
               deadModels.add(model);
+              if (cachedModel === model) {
+                try {
+                  localStorage.removeItem(STORAGE_MODEL_ID);
+                } catch {
+                  // ignore
+                }
+              }
+            } else if (rFallback.status === 429 || isQuotaError(errMsg)) {
+              if (cachedModel === model) {
+                try {
+                  localStorage.removeItem(STORAGE_MODEL_ID);
+                } catch {
+                  // ignore
+                }
+              }
             } else if (
               rFallback.status === 401 ||
               rFallback.status === 403 ||
-              rFallback.status === 429 ||
-              /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+              /API_KEY_INVALID|key not valid|permission_denied/i.test(errMsg)
             ) {
               deadKeys.add(key);
             }
@@ -567,6 +593,24 @@ export default function WorksheetBuilderPanel({
           }
         }
       }
+      return null;
+    };
+
+    for (const key of keys) {
+      if (deadKeys.has(key) || outerSignal.aborted) continue;
+      const directResult = await tryModelsForKey(key, models);
+      if (directResult) return directResult;
+
+      if (!deadKeys.has(key) && !outerSignal.aborted) {
+        const discovered = await discoverDirectModels(key, new Set(models), 6);
+        if (outerSignal.aborted) {
+          throw new Error('USER_CANCELLED');
+        }
+        if (discovered.length > 0) {
+          const discoveredResult = await tryModelsForKey(key, discovered);
+          if (discoveredResult) return discoveredResult;
+        }
+      }
     }
 
     if (outerSignal.aborted) {
@@ -583,6 +627,7 @@ export default function WorksheetBuilderPanel({
     if (!lessonText.trim() && lessonImages.length === 0 && !extraNote.trim()) {
       const msg = 'Vui lòng tải tệp bài học (.doc, .docx, .pdf, Ảnh) hoặc dán ảnh trước.';
       setErrorMsg(msg);
+      setErrorIsQuota(false);
       onToast(msg, 'error');
       return;
     }
@@ -592,6 +637,7 @@ export default function WorksheetBuilderPanel({
     activeAbortRef.current = outerController;
 
     setErrorMsg(null);
+    setErrorIsQuota(false);
     setElapsedSec(0);
     setStreamedChars(0);
     setIsGenerating(true);
@@ -623,6 +669,7 @@ export default function WorksheetBuilderPanel({
 
     let directAttempted = false;
     let directFailedWithNetwork = false;
+    let directQuotaErr = '';
 
     if (parsedKeysCount > 0) {
       directAttempted = true;
@@ -649,9 +696,13 @@ export default function WorksheetBuilderPanel({
         }
         if (/failed to fetch|network|cors/i.test(errText)) {
           directFailedWithNetwork = true;
+        } else if (isQuotaError(errText)) {
+          directQuotaErr = errText;
         } else {
-          setErrorMsg(errText);
-          onToast(errText, 'error');
+          const formatted = formatFriendlyGeminiError(errText);
+          setErrorMsg(formatted.message);
+          setErrorIsQuota(formatted.isQuota);
+          onToast(formatted.message, 'error');
           clearInterval(secTimer);
           if (activeAbortRef.current === outerController) activeAbortRef.current = null;
           setIsGenerating(false);
@@ -685,7 +736,7 @@ export default function WorksheetBuilderPanel({
         body: JSON.stringify({
           prompt: fullPrompt,
           model: 'gemini-2.5-flash',
-          apiKey: apiKeysText.trim() || undefined,
+          apiKey: !directQuotaErr && apiKeysText.trim() ? apiKeysText.trim() : undefined,
           imageBase64: compressedImages[0] || undefined,
           imagesBase64: compressedImages.length > 0 ? compressedImages : undefined,
           temperature: 0.35,
@@ -777,18 +828,20 @@ export default function WorksheetBuilderPanel({
         return;
       }
 
-      throw new Error(data?.error || `Lỗi máy chủ (${res.status}).`);
+      throw new Error(directQuotaErr || data?.error || `Lỗi máy chủ (${res.status}).`);
     } catch (err: any) {
       if (reqAbortReason === 'user' || outerController.signal.aborted || err?.message === 'USER_CANCELLED') {
         onToast('Đã dừng tạo Phiếu học tập.', 'info');
         return;
       }
-      const msg =
+      const rawMsg =
         err?.name === 'AbortError' || reqAbortReason === 'timeout'
           ? 'Quá thời gian chờ (120s). Vui lòng thử lại với phần nội dung ngắn hơn.'
-          : err?.message || 'Không thể kết nối tới AI.';
-      setErrorMsg(msg);
-      onToast(msg, 'error');
+          : directQuotaErr || err?.message || 'Không thể kết nối tới AI.';
+      const formatted = formatFriendlyGeminiError(rawMsg);
+      setErrorMsg(formatted.message);
+      setErrorIsQuota(formatted.isQuota);
+      onToast(formatted.message, 'error');
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
       clearInterval(secTimer);
@@ -969,31 +1022,33 @@ export default function WorksheetBuilderPanel({
             2. Tùy chọn thiết kế Phiếu học tập
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
-            >
-              {SUBJECT_OPTIONS.map((subj) => (
-                <option key={subj} value={subj}>
-                  Môn: {subj}
-                </option>
-              ))}
-            </select>
+          {!hideSubjectGrade && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+              >
+                {SUBJECT_OPTIONS.map((subj) => (
+                  <option key={subj} value={subj}>
+                    Môn: {subj}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
-            >
-              {GRADE_OPTIONS.map((g) => (
-                <option key={g} value={g}>
-                  Lớp {g} (KNTT)
-                </option>
-              ))}
-            </select>
-          </div>
+              <select
+                value={grade}
+                onChange={(e) => setGrade(e.target.value)}
+                className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium"
+              >
+                {GRADE_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                    Lớp {g} (KNTT)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="p-2 rounded bg-slate-50 border border-slate-200/80 space-y-1.5 text-[10.5px]">
             <div className="flex flex-wrap items-center gap-3 text-slate-700 font-medium">
@@ -1103,6 +1158,7 @@ export default function WorksheetBuilderPanel({
               onClick={() => {
                 setResultText('');
                 setErrorMsg(null);
+                setErrorIsQuota(false);
               }}
               className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
               title="Xóa kết quả"
@@ -1113,8 +1169,31 @@ export default function WorksheetBuilderPanel({
         </div>
 
         {errorMsg && (
-          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] leading-snug">
-            <b>Lỗi:</b> {errorMsg}
+          <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] leading-snug break-words [overflow-wrap:anywhere] space-y-1.5">
+            <div>
+              <b>Lỗi:</b> {errorMsg}
+            </div>
+            {errorIsQuota && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowApiKeys(true)}
+                  className="px-2 py-1 rounded bg-white border border-rose-300 hover:bg-rose-100 text-rose-800 font-semibold flex items-center gap-1 transition-colors"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  <span>Mở ô nhập thêm API Key dự phòng</span>
+                </button>
+                <a
+                  href="https://aistudio.google.com/app/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0d7377] font-semibold"
+                >
+                  <span>Lấy API Key miễn phí</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              </div>
+            )}
           </div>
         )}
       </div>
