@@ -317,18 +317,23 @@ export default function WorksheetBuilderPanel({
       new Set(
         [
           cachedModel,
+          'gemini-2.5-flash',
+          'gemini-2.5-flash-lite',
+          'gemini-2.0-flash',
+          'gemini-3-flash-preview',
           'gemini-3.8-flash',
           'gemini-3.5-flash',
-          'gemini-3.5-flash-lite',
-          'gemini-2.5-flash',
-          'gemini-2.0-flash',
         ].filter(Boolean)
       )
     );
+    const deadModels = new Set<string>();
+    const deadKeys = new Set<string>();
     let lastErr = '';
 
     for (const key of keys) {
+      if (deadKeys.has(key)) continue;
       for (const model of models) {
+        if (deadModels.has(model) || deadKeys.has(key)) continue;
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
         const attemptConfigs: Record<string, any>[] = supportsThinking
           ? [
@@ -339,7 +344,7 @@ export default function WorksheetBuilderPanel({
 
         for (const genConfig of attemptConfigs) {
           const reqController = new AbortController();
-          const reqTimer = setTimeout(() => reqController.abort(), 35000);
+          const reqTimer = setTimeout(() => reqController.abort(), 25000);
           try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
             const r = await fetch(url, {
@@ -365,6 +370,16 @@ export default function WorksheetBuilderPanel({
             lastErr = errMsg;
             if (/thinking/i.test(errMsg) && genConfig.thinkingConfig) {
               continue;
+            }
+            if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
+              deadModels.add(model);
+            } else if (
+              r.status === 401 ||
+              r.status === 403 ||
+              r.status === 429 ||
+              /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+            ) {
+              deadKeys.add(key);
             }
             break;
           } catch (e: any) {

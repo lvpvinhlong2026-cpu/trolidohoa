@@ -76,6 +76,7 @@ export interface GraphConfig {
   fontFamily?: string;         // Phông chữ hiển thị đồ thị (mặc định: Times New Roman chuẩn SGK)
   showExtrema?: boolean;       // Thể hiện tọa độ cực trị & đường gióng nét đứt
   showIntersections?: boolean; // Thể hiện giao điểm với trục Ox, Oy
+  showOxIntersections?: boolean; // Cho phép ẩn riêng giao điểm trục hoành (Ox) khi AI vẽ đồ thị
   showAsymptotes?: boolean;    // Thể hiện tiệm cận (đứng, ngang, xiên) và ghi số cắt các trục
   showCustomPoint?: boolean;   // Thể hiện tọa độ điểm thuộc đồ thị & đường gióng
   customPoint?: CustomPoint;   // Điểm thuộc đồ thị (x, y, label)
@@ -1832,6 +1833,7 @@ export function renderGraphToCanvas(
 
     ctx.save();
     for (const pt of intersections) {
+      if (pt.axis === 'Ox' && config.showOxIntersections === false) continue;
       if (Math.abs(pt.x) < 0.2 && Math.abs(pt.y) < 0.2) continue;
       if (pt.x < plotMinX || pt.x > plotMaxX || pt.y < plotMinY || pt.y > plotMaxY) continue;
 

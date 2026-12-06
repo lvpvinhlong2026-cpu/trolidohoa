@@ -82,6 +82,7 @@ export function buildGraphConfigFromExpr(
     showGrid,
     showExtrema,
     showIntersections,
+    showOxIntersections: false,
     showAsymptotes,
     showExtremaDots: false,
     fontFamily,

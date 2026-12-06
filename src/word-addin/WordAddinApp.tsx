@@ -186,6 +186,7 @@ export default function WordAddinApp() {
 
       if (kind === 'graph') {
         const config = buildGraphConfig(cleanExpr);
+        config.showOxIntersections = false;
         renderGraphToCanvas(config, offscreen, 2.4, {
           width: 420,
           height: 360,

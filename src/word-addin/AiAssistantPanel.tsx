@@ -499,20 +499,25 @@ export default function AiAssistantPanel({
     const models = Array.from(
       new Set([
         cachedModel,
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+        'gemini-3-flash-preview',
         'gemini-3.8-flash',
         'gemini-3.5-flash',
-        'gemini-3.5-flash-lite',
-        'gemini-2.5-flash',
-        'gemini-2.0-flash',
       ].filter(Boolean))
     );
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
     const maxOutputTokens = isHeavyTask ? 8192 : 4096;
-    const perReqTimeoutMs = isHeavyTask ? 35000 : 18000;
+    const perReqTimeoutMs = isHeavyTask ? 25000 : 12000;
+    const deadModels = new Set<string>();
+    const deadKeys = new Set<string>();
     let lastErr = '';
 
     for (const key of keys) {
+      if (deadKeys.has(key)) continue;
       for (const model of models) {
+        if (deadModels.has(model) || deadKeys.has(key)) continue;
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
         const attemptConfigs: (Record<string, any> | null)[] = supportsThinking
           ? [
@@ -555,6 +560,16 @@ export default function AiAssistantPanel({
             if (/thinking/i.test(errMsg) && genConfig.thinkingConfig) {
               continue; // Thử lại ngay cùng model nhưng bỏ thinkingConfig
             }
+            if (r.status === 404 || /not found|not supported|unknown model/i.test(errMsg)) {
+              deadModels.add(model);
+            } else if (
+              r.status === 401 ||
+              r.status === 403 ||
+              r.status === 429 ||
+              /API_KEY_INVALID|key not valid|quota|rate limit|exceeded/i.test(errMsg)
+            ) {
+              deadKeys.add(key);
+            }
             break;
           } catch (e: any) {
             lastErr = e?.name === 'AbortError' ? `Quá thời gian chờ (${model})` : e?.message || String(e);
@@ -590,8 +605,15 @@ export default function AiAssistantPanel({
         onToast('AI đã tạo xong!', 'success');
         setIsGenerating(false);
         return;
-      } catch {
-        // Fallback sang /api/gemini nếu gọi trực tiếp bị chặn
+      } catch (directErr: any) {
+        const errText = directErr?.message || String(directErr);
+        // Chỉ fallback sang /api/gemini nếu gọi trực tiếp bị chặn mạng/CORS; nếu lỗi API Key/timeout thì báo ngay
+        if (!/failed to fetch|network|cors/i.test(errText)) {
+          setErrorMsg(errText);
+          onToast(errText, 'error');
+          setIsGenerating(false);
+          return;
+        }
       }
     }
 

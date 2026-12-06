@@ -136,13 +136,13 @@ export async function extractLessonFromFile(
       // Fallback sang render trang PDF nếu trích ảnh nhúng lỗi
     }
 
-    // Render tối đa 3 trang đầu của PDF (scale 2.0) để AI nhìn thấy cả đồ thị vector trong SGK và tự cắt hình cần thiết
+    // Render tối đa 3 trang đầu của PDF (scale 3.5 ~ 252+ DPI) để AI nhìn rõ và cắt đồ thị/chú thích sắc nét
     const combinedText = pageTexts.join('\n\n').slice(0, MAX_TEXT_CHARS);
     const pagesToRender = Math.min(pdf.numPages, 3);
     const pageImages: ExtractedLessonImage[] = [];
     for (let p = 1; p <= pagesToRender; p++) {
       try {
-        const canvas = await renderPdfPageToCanvas(buffer.slice(0), p, 2.0);
+        const canvas = await renderPdfPageToCanvas(buffer.slice(0), p, 3.5);
         const idx = pageImages.length + 1;
         pageImages.push({
           id: `image_${idx}`,
@@ -255,7 +255,7 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
       const b = data[idx + 2];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-      if (lum < 215 || chroma > 25) {
+      if (lum < 235 || chroma > 18) {
         rowHasInk[y] = 1;
         break;
       }
@@ -309,7 +309,7 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
       const b = data[idx + 2];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-      if (lum < 215 || chroma > 25) {
+      if (lum < 235 || chroma > 18) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
       }
@@ -320,7 +320,7 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
   const contentH = maxY - minY + 1;
   if (contentW < 12 || contentH < 12) return sourceCanvas;
 
-  const pad = Math.min(16, Math.max(6, Math.round(Math.min(contentW, contentH) * 0.025)));
+  const pad = Math.min(20, Math.max(8, Math.round(Math.min(contentW, contentH) * 0.03)));
   const outCanvas = document.createElement('canvas');
   outCanvas.width = contentW + pad * 2;
   outCanvas.height = contentH + pad * 2;
@@ -329,34 +329,36 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
 
   outCtx.fillStyle = '#ffffff';
   outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
   outCtx.drawImage(sourceCanvas, minX, minY, contentW, contentH, pad, pad, contentW, contentH);
 
-  // Làm sạch ảnh cắt: nền trắng tinh, xóa watermark xám nhạt, chữ & đường nét chuyển đen rõ nét (giữ anti-aliasing mượt)
+  // Giữ nguyên màu sắc & độ mượt anti-aliasing của nét vẽ/chữ, chỉ làm trắng tinh nền xám rất nhạt (>242)
   const outImgData = outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
   const outPx = outImgData.data;
-  const blackPoint = 115;
-  const whitePoint = 205;
   for (let i = 0; i < outPx.length; i += 4) {
     const r = outPx[i];
     const g = outPx[i + 1];
     const b = outPx[i + 2];
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
     const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-    const effectiveLum = chroma > 28 ? Math.min(lum, 255 - chroma * 2.2) : lum;
 
-    let gray: number;
-    if (effectiveLum <= blackPoint) {
-      gray = 0;
-    } else if (effectiveLum >= whitePoint) {
-      gray = 255;
+    if (lum >= 242 && chroma < 14) {
+      outPx[i] = 255;
+      outPx[i + 1] = 255;
+      outPx[i + 2] = 255;
+      outPx[i + 3] = 255;
     } else {
-      gray = Math.round(((effectiveLum - blackPoint) / (whitePoint - blackPoint)) * 255);
+      // Tăng nhẹ độ tương phản vùng tối mà vẫn giữ mượt viền anti-aliasing
+      if (lum < 210 && chroma < 18) {
+        const factor = Math.max(0, (lum - 25) / 210);
+        const dark = Math.round(factor * lum * 0.85);
+        outPx[i] = dark;
+        outPx[i + 1] = dark;
+        outPx[i + 2] = dark;
+      }
+      outPx[i + 3] = 255;
     }
-
-    outPx[i] = gray;
-    outPx[i + 1] = gray;
-    outPx[i + 2] = gray;
-    outPx[i + 3] = 255;
   }
   outCtx.putImageData(outImgData, 0, 0);
 
@@ -375,11 +377,12 @@ export function cropImageByNormalizedBox(
     const img = new Image();
     img.onload = () => {
       const [rawYmin, rawXmin, rawYmax, rawXmax] = box;
-      const pad = 6; // ~0.6% lề an toàn trước khi auto-trim
-      const ymin = Math.max(0, Math.min(1000, rawYmin - pad));
-      const xmin = Math.max(0, Math.min(1000, rawXmin - pad));
-      const ymax = Math.max(0, Math.min(1000, rawYmax + pad));
-      const xmax = Math.max(0, Math.min(1000, rawXmax + pad));
+      const padX = 14; // ~1.4% lề ngang an toàn tránh xén mất chữ cái sát mép
+      const padY = 10; // ~1.0% lề dọc an toàn trước khi auto-trim
+      const ymin = Math.max(0, Math.min(1000, rawYmin - padY));
+      const xmin = Math.max(0, Math.min(1000, rawXmin - padX));
+      const ymax = Math.max(0, Math.min(1000, rawYmax + padY));
+      const xmax = Math.max(0, Math.min(1000, rawXmax + padX));
 
       if (ymax <= ymin + 10 || xmax <= xmin + 10) {
         resolve(null);
