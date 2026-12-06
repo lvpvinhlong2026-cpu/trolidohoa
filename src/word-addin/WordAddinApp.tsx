@@ -1138,6 +1138,7 @@ export default function WordAddinApp() {
           <AiAssistantPanel
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
+            hideAttachmentButtons
             renderVisualBlob={renderVisualBlob}
             onToast={showToast}
           />
@@ -1147,6 +1148,7 @@ export default function WordAddinApp() {
           <WorksheetBuilderPanel
             isWordHost={officeStatus.isWordHost}
             widthCm={widthCm}
+            hidePasteButton
             renderVisualBlob={renderVisualBlob}
             onToast={showToast}
           />

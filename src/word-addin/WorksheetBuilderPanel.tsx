@@ -48,6 +48,7 @@ const GRADE_OPTIONS = ['10', '11', '12'] as const;
 interface WorksheetBuilderPanelProps {
   isWordHost: boolean;
   widthCm: number;
+  hidePasteButton?: boolean;
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
   onToast: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -55,6 +56,7 @@ interface WorksheetBuilderPanelProps {
 export default function WorksheetBuilderPanel({
   isWordHost,
   widthCm,
+  hidePasteButton = false,
   renderVisualBlob,
   onToast,
 }: WorksheetBuilderPanelProps) {
@@ -575,14 +577,16 @@ export default function WorksheetBuilderPanel({
               <BookOpen className="w-3.5 h-3.5 text-[#0d7377]" />
               <span>1. Nguồn bài học / Sách giáo khoa</span>
             </span>
-            <button
-              type="button"
-              onClick={handlePasteImage}
-              className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
-            >
-              <ClipboardPaste className="w-3 h-3" />
-              <span>Dán ảnh</span>
-            </button>
+            {!hidePasteButton && (
+              <button
+                type="button"
+                onClick={handlePasteImage}
+                className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                <span>Dán ảnh</span>
+              </button>
+            )}
           </div>
 
           <label className="w-full border border-dashed border-[#0d7377]/50 hover:border-[#0d7377] bg-teal-50/40 hover:bg-teal-50/70 rounded-lg p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-colors">
