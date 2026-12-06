@@ -6,6 +6,7 @@ import {
   buildWordMultiOptionParagraphOoxml,
   buildWordParagraphOoxml,
 } from '../utils/latexToOoxml';
+import { convertLatexToUnicode } from '../utils/examTools';
 
 declare global {
   interface Window {
@@ -587,8 +588,10 @@ export async function insertAiContentIntoWord(
               }
             }
 
+            const fallbackTransform =
+              transformText ?? (formulaMode === 'omml' ? convertLatexToUnicode : undefined);
             const rowText = row
-              .map((opt) => (transformText ? transformText(opt.line) : opt.line))
+              .map((opt) => (fallbackTransform ? fallbackTransform(opt.line) : opt.line))
               .join('\t');
             const para = hasInsertedAny
               ? cursor.insertParagraph(rowText, window.Word.InsertLocation.after)
@@ -639,7 +642,9 @@ export async function insertAiContentIntoWord(
           }
         }
 
-        const finalLine = transformText ? transformText(line) : line;
+        const fallbackTransform =
+          transformText ?? (formulaMode === 'omml' ? convertLatexToUnicode : undefined);
+        const finalLine = fallbackTransform ? fallbackTransform(line) : line;
         const para = hasInsertedAny
           ? cursor.insertParagraph(finalLine, window.Word.InsertLocation.after)
           : (() => {

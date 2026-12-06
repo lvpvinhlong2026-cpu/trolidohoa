@@ -108,6 +108,12 @@ export default function AiAssistantPanel({
   const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
     isWordHost ? 'omml' : 'latex'
   );
+
+  useEffect(() => {
+    if (isWordHost) {
+      setFormulaMode((prev) => (prev === 'latex' ? 'omml' : prev));
+    }
+  }, [isWordHost]);
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
 
@@ -341,7 +347,7 @@ export default function AiAssistantPanel({
     const drawInstruction = autoDrawGraphs
       ? `\n- TỰ ĐỘNG VẼ HÌNH MINH HỌA (QUAN TRỌNG):` +
         `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
-        `\n  + Nếu câu hỏi là Hình học (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG: nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất dùng \`stroke-dasharray="5,4"\`, ghi rõ tên các đỉnh S, A, B, C, D... bằng thẻ \`<text>\` cỡ 14px màu \`#111827\` không bị đè lên nét vẽ).`
+        `\n  + Nếu câu hỏi là Hình học (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG BẮT BUỘC:\n     - Nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất \`stroke-dasharray="5,4"\`, tên đỉnh \`<text>\` cỡ 14px màu \`#111827\` đặt lệch ra ngoài ít nhất 10px, không đè lên nét vẽ hay đè lên nhau.\n     - TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến: không bao giờ để 3 điểm không thẳng hàng bị vẽ gần thẳng hàng trên hình chiếu 2D (vd: trong hình chóp S.ABCD tuyệt đối không để S, A, B hay S, C, D thẳng hàng khiến SA trùng SB hoặc trung điểm M của SB đè lên A). Phải chọn góc nhìn phối cảnh 3D chuẩn tách biệt mọi cạnh bên, ví dụ đáy hình bình hành A(95,120), D(275,120), B(45,190), C(225,190) và đỉnh S(135,28). Với tam giác thường không vẽ thành tam giác cân/vuông/đều nếu đề không cho.\n     - TÍNH TOÁN CHÍNH XÁC TỌA ĐỘ TOÁN HỌC cho trung điểm M=(S+B)/2, trọng tâm, giao điểm, đường song song/vuông góc trước khi xuất tọa độ SVG, không ước lượng bừa.)`
       : '';
 
     let formatInstruction = '';
