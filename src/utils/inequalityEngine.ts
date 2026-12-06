@@ -176,7 +176,7 @@ export function parseInequalityString(str: string): LinearInequality | null {
     op,
     c: cVal,
     label: formatLineEqLabel(a, b, cVal),
-    color: '#DC2626',
+    color: '#000000',
     isDashed: op === '<' || op === '>'
   };
 }
@@ -602,7 +602,7 @@ export function renderInequalityToCanvas(
     const sy2 = toScreenY(p2.y);
 
     ctx.save();
-    ctx.strokeStyle = ineq.color ?? '#DC2626'; // Đỏ nổi bật chuẩn SGK
+    ctx.strokeStyle = ineq.color ?? '#000000';
     ctx.lineWidth = config.curveWidth ?? ineq.lineWidth ?? 2.2;
 
     if (ineq.isDashed ?? (ineq.op === '<' || ineq.op === '>')) {
@@ -646,10 +646,10 @@ export function renderInequalityToCanvas(
       ctx.lineJoin = 'round';
       ctx.strokeText(lbl, 0, -4);
 
-      ctx.fillStyle = ineq.color ?? '#DC2626';
+      ctx.fillStyle = ineq.color ?? '#000000';
       ctx.fillText(lbl, 0, -4);
       if (isBold) {
-        ctx.strokeStyle = ineq.color ?? '#DC2626';
+        ctx.strokeStyle = ineq.color ?? '#000000';
         ctx.lineWidth = 0.6;
         ctx.strokeText(lbl, 0, -4);
       }
@@ -710,8 +710,8 @@ export function renderInequalityToCanvas(
         ctx.restore();
       }
 
-      // Chấm tròn điểm (màu đỏ hoặc đen)
-      ctx.fillStyle = pt.color ?? '#DC2626';
+      // Chấm tròn điểm (màu đen)
+      ctx.fillStyle = pt.color ?? '#000000';
       ctx.beginPath();
       ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
       ctx.fill();
@@ -721,7 +721,7 @@ export function renderInequalityToCanvas(
         const pLabel = pt.label.trim();
         const fSize = Math.round(19 * fontScale);
         ctx.font = `italic ${isBold ? 'bold ' : 'normal '}${fSize}px ${fontFam}`;
-        ctx.fillStyle = '#0284C7'; // Màu xanh cyan chuẩn SGK Kết nối tri thức
+        ctx.fillStyle = '#000000';
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = isBold ? 3.5 : 2.4;
         ctx.lineJoin = 'round';
@@ -756,7 +756,7 @@ export function renderInequalityToCanvas(
         ctx.strokeText(pLabel, lx, ly);
         ctx.fillText(pLabel, lx, ly);
         if (isBold) {
-          ctx.strokeStyle = '#0284C7';
+          ctx.strokeStyle = '#000000';
           ctx.lineWidth = 0.6;
           ctx.strokeText(pLabel, lx, ly);
         }
@@ -993,7 +993,7 @@ export function renderInequalityToCanvas(
       fontSize: numFontSz,
       fontFamily: fontFam,
       align: 'center',
-      color: '#0284C7', // Xanh cyan chuẩn SGK
+      color: '#000000',
       isBold,
       withHalo: true,
       haloColor: '#FFFFFF',
@@ -1037,7 +1037,7 @@ export function renderInequalityToCanvas(
       fontSize: numFontSz,
       fontFamily: fontFam,
       align: 'right',
-      color: '#0284C7',
+      color: '#000000',
       isBold,
       withHalo: true,
       haloColor: '#FFFFFF',
@@ -1071,10 +1071,10 @@ export function renderInequalityToCanvas(
   ctx.lineWidth = isBold ? 4.0 : 2.6;
   ctx.lineJoin = 'round';
   ctx.strokeText('x', drawX_x, drawX_y);
-  ctx.fillStyle = '#0284C7';
+  ctx.fillStyle = '#000000';
   ctx.fillText('x', drawX_x, drawX_y);
   if (isBold) {
-    ctx.strokeStyle = '#0284C7';
+    ctx.strokeStyle = '#000000';
     ctx.lineWidth = 0.6;
     ctx.strokeText('x', drawX_x, drawX_y);
   }
@@ -1097,10 +1097,10 @@ export function renderInequalityToCanvas(
   ctx.lineWidth = isBold ? 4.0 : 2.6;
   ctx.lineJoin = 'round';
   ctx.strokeText('y', drawY_x, drawY_y);
-  ctx.fillStyle = '#0284C7';
+  ctx.fillStyle = '#000000';
   ctx.fillText('y', drawY_x, drawY_y);
   if (isBold) {
-    ctx.strokeStyle = '#0284C7';
+    ctx.strokeStyle = '#000000';
     ctx.lineWidth = 0.6;
     ctx.strokeText('y', drawY_x, drawY_y);
   }
@@ -1123,10 +1123,10 @@ export function renderInequalityToCanvas(
   ctx.lineWidth = isBold ? 4.0 : 2.6;
   ctx.lineJoin = 'round';
   ctx.strokeText('O', drawOX, drawOY);
-  ctx.fillStyle = '#0284C7';
+  ctx.fillStyle = '#000000';
   ctx.fillText('O', drawOX, drawOY);
   if (isBold) {
-    ctx.strokeStyle = '#0284C7';
+    ctx.strokeStyle = '#000000';
     ctx.lineWidth = 0.6;
     ctx.strokeText('O', drawOX, drawOY);
   }
@@ -1179,14 +1179,14 @@ export const INEQUALITY_PRESETS: {
     desc: 'Bài toán lập kế hoạch sản xuất: x + 2y ≤ 400, x ≥ 0, y ≥ 0, điểm kiểm tra (200; 100)',
     config: {
       inequalities: [
-        { id: '1', a: 1, b: 2, op: '<=', c: 400, label: 'x + 2y = 400', color: '#DC2626' },
+        { id: '1', a: 1, b: 2, op: '<=', c: 400, label: 'x + 2y = 400', color: '#000000' },
         { id: '2', a: 1, b: 0, op: '>=', c: 0, label: 'x = 0', color: '#000000' },
         { id: '3', a: 0, b: 1, op: '>=', c: 0, label: 'y = 0', color: '#000000' }
       ],
       points: [
-        { x: 0, y: 200, label: 'A', color: '#0284C7', showProjection: false, labelPosition: 'top-left' },
-        { x: 400, y: 0, label: 'B', color: '#0284C7', showProjection: false, labelPosition: 'bottom-right' },
-        { x: 200, y: 100, label: '', color: '#DC2626', showProjection: true }
+        { x: 0, y: 200, label: 'A', color: '#000000', showProjection: false, labelPosition: 'top-left' },
+        { x: 400, y: 0, label: 'B', color: '#000000', showProjection: false, labelPosition: 'bottom-right' },
+        { x: 200, y: 100, label: '', color: '#000000', showProjection: true }
       ],
       xMin: -50,
       xMax: 500,
@@ -1203,11 +1203,11 @@ export const INEQUALITY_PRESETS: {
     desc: 'Đường thẳng đi qua gốc tọa độ d: 5x − 7y = 0, điểm kiểm tra M_0(7; 5)',
     config: {
       inequalities: [
-        { id: '1', a: 5, b: -7, op: '<=', c: 0, label: 'd: 5x − 7y = 0', color: '#DC2626' }
+        { id: '1', a: 5, b: -7, op: '<=', c: 0, label: 'd: 5x − 7y = 0', color: '#000000' }
       ],
       points: [
-        { x: 7, y: 5, label: '', color: '#DC2626', showProjection: true },
-        { x: 0, y: 1, label: 'M_0', color: '#0284C7', showProjection: false, labelPosition: 'top-left' }
+        { x: 7, y: 5, label: '', color: '#000000', showProjection: true },
+        { x: 0, y: 1, label: 'M_0', color: '#000000', showProjection: false, labelPosition: 'top-left' }
       ],
       xMin: -1.5,
       xMax: 9.5,
@@ -1224,14 +1224,14 @@ export const INEQUALITY_PRESETS: {
     desc: 'x + y ≤ 4, x − y ≤ 2, y ≥ 0',
     config: {
       inequalities: [
-        { id: '1', a: 1, b: 1, op: '<=', c: 4, label: 'x + y = 4', color: '#DC2626' },
-        { id: '2', a: 1, b: -1, op: '<=', c: 2, label: 'x − y = 2', color: '#2563EB' },
+        { id: '1', a: 1, b: 1, op: '<=', c: 4, label: 'x + y = 4', color: '#000000' },
+        { id: '2', a: 1, b: -1, op: '<=', c: 2, label: 'x − y = 2', color: '#000000' },
         { id: '3', a: 0, b: 1, op: '>=', c: 0, label: 'y = 0', color: '#000000' }
       ],
       points: [
-        { x: 3, y: 1, label: 'A(3; 1)', color: '#16A34A', showProjection: true },
-        { x: 2, y: 0, label: 'B', color: '#0284C7', showProjection: false },
-        { x: 4, y: 0, label: 'C', color: '#0284C7', showProjection: false }
+        { x: 3, y: 1, label: 'A(3; 1)', color: '#000000', showProjection: true },
+        { x: 2, y: 0, label: 'B', color: '#000000', showProjection: false },
+        { x: 4, y: 0, label: 'C', color: '#000000', showProjection: false }
       ],
       xMin: -1,
       xMax: 6,
@@ -1248,13 +1248,13 @@ export const INEQUALITY_PRESETS: {
     desc: '2x + y ≥ 4, x + y ≥ 3, x ≥ 0, y ≥ 0',
     config: {
       inequalities: [
-        { id: '1', a: 2, b: 1, op: '>=', c: 4, label: '2x + y = 4', color: '#DC2626' },
-        { id: '2', a: 1, b: 1, op: '>=', c: 3, label: 'x + y = 3', color: '#2563EB' },
+        { id: '1', a: 2, b: 1, op: '>=', c: 4, label: '2x + y = 4', color: '#000000' },
+        { id: '2', a: 1, b: 1, op: '>=', c: 3, label: 'x + y = 3', color: '#000000' },
         { id: '3', a: 1, b: 0, op: '>=', c: 0, label: 'x = 0', color: '#000000' },
         { id: '4', a: 0, b: 1, op: '>=', c: 0, label: 'y = 0', color: '#000000' }
       ],
       points: [
-        { x: 1, y: 2, label: 'I(1; 2)', color: '#DC2626', showProjection: true }
+        { x: 1, y: 2, label: 'I(1; 2)', color: '#000000', showProjection: true }
       ],
       xMin: -1,
       xMax: 6,

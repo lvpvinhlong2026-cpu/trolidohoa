@@ -407,7 +407,7 @@ export default function InequalityGraphTool({ fontScale: initialFontScale = 1.0,
       x: newPtX,
       y: newPtY,
       label: newPtLabel.trim(),
-      color: '#DC2626',
+      color: '#000000',
       showProjection: true
     };
     setConfig(prev => ({
@@ -585,7 +585,7 @@ export default function InequalityGraphTool({ fontScale: initialFontScale = 1.0,
                   className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-xs"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color ?? '#DC2626' }} />
+                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color ?? '#000000' }} />
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
                       {formatLineEqLabel(item.a, item.b, item.c).replace('=', item.op === '<=' ? '≤' : item.op === '>=' ? '≥' : item.op)}
                     </span>
@@ -740,7 +740,7 @@ export default function InequalityGraphTool({ fontScale: initialFontScale = 1.0,
             </div>
             <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-500">
               <span className="flex items-center gap-1">
-                <span className="w-3 h-0.5 bg-red-600 inline-block" /> Đường biên
+                <span className="w-3 h-0.5 bg-black inline-block" /> Đường biên
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-3 h-3 bg-slate-300 inline-block" /> Miền gạch sọc
