@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
-  Calculator,
   ClipboardList,
   ClipboardPaste,
   Code2,
@@ -63,8 +62,8 @@ export default function WorksheetBuilderPanel({
   const [grade, setGrade] = useState<string>('12');
 
   const [includeTheory, setIncludeTheory] = useState<boolean>(true);
-  const [includeCasio, setIncludeCasio] = useState<boolean>(true);
   const [includeFillBlanks, setIncludeFillBlanks] = useState<boolean>(true);
+  const [includeHomework, setIncludeHomework] = useState<boolean>(true);
   const [levels, setLevels] = useState<{
     biet: boolean;
     hieu: boolean;
@@ -263,11 +262,15 @@ export default function WorksheetBuilderPanel({
       `- **PHẦN II. CÁC VÍ DỤ & BÀI TẬP MINH HỌA** (Phân tầng rõ theo tiến trình: **${levelText}**):`,
       '  + Ghi rõ nhãn mức độ cho từng ví dụ (vd: `[Mức độ: Biết]`, `[Mức độ: Hiểu]`, `[Mức độ: Vận dụng]`), độ khó tăng dần vừa sức.',
       '  + Mỗi ví dụ gồm: Đề bài rõ ràng + **Hướng dẫn giải từng bước** (tường minh, không nhảy bước).',
-      includeCasio
-        ? '  + **Hướng dẫn bấm máy tính CASIO (fx-570VN / fx-580VNX / fx-880BTG)**: Với các dạng bài tính toán/kiểm tra kết quả được bằng máy tính, BẮT BUỘC thêm mục hướng dẫn bấm máy CASIO từng phím bấm cụ thể (vd: `MENU 9`, `SHIFT`, `CALC`, `TABLE`...) để học sinh trung bình yếu dễ dàng kiểm tra và tìm nhanh đáp án.'
+      includeHomework
+        ? '- **PHẦN III. BÀI TẬP VỀ NHÀ (Học sinh tự luyện)**:\n' +
+          `  + Thiết kế sẵn bộ bài tập về nhà phù hợp với tiến trình mức độ (**${levelText}**), đề bài rõ ràng, KHÔNG ghi lời giải sẵn.\n` +
+          '  + Ngay dưới mỗi bài tập (hoặc từng ý a, b, c...), BẮT BUỘC chừa sẵn phần trống để học sinh tự viết lời giải bằng các dòng kẻ chấm (`................................................................................`), mỗi dòng kẻ chấm đặt trên 1 dòng riêng biệt.\n' +
+          '  + AI tự ước lượng số dòng kẻ chấm hợp lý theo độ dài lời giải của từng câu (ví dụ: câu ngắn/Biết chừa 3–4 dòng, câu Hiểu chừa 5–7 dòng, câu Vận dụng/nhiều bước chừa 8–12 dòng).'
         : '',
       '- Mọi công thức toán học đặt trong cặp `$...$` hoặc `$$...$$` theo chuẩn LaTeX (không để khoảng trắng thừa sát dấu `$`).',
       '- TỰ ĐỘNG VẼ BẢNG BIẾN THIÊN, ĐỒ THỊ HÀM SỐ & HÌNH HỌC (QUAN TRỌNG):',
+      '  + TUYỆT ĐỐI SỬ DỤNG SỐ NGUYÊN: Mọi số liệu xuất hiện trên đồ thị, bảng biến thiên và hình vẽ (hệ số hàm số, nghiệm, điểm cực trị, giá trị cực trị, tiệm cận, tọa độ các điểm, độ dài cạnh, số đo góc, nhãn số trên trục tọa độ...) PHẢI TUYỆT ĐỐI LÀ SỐ NGUYÊN (không dùng số thập phân hay phân số lẻ).',
       '  + TUYỆT ĐỐI KHÔNG dùng bảng Markdown (`| x | y\' | y |`) để vẽ bảng biến thiên.',
       '  + Khi cần Bảng biến thiên hoặc Đồ thị của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC đặt 1 dòng riêng với cú pháp đại số thuần túy (KHÔNG dùng `\\frac`): `[VẼ_BBT: biểu_thức_f(x)]` hoặc `[VẼ_ĐỒ_THỊ: biểu_thức_f(x)]` (ví dụ: `[VẼ_BBT: x^3 - 3x^2 + 2]`, `[VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)]`).',
       '  + Khi cần hình vẽ Hình học (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG chuẩn trên nền trắng đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất `stroke-dasharray="5,4"`, ghi rõ tên các điểm A, B, C, S...).',
@@ -646,22 +649,21 @@ export default function WorksheetBuilderPanel({
               <label className="flex items-center gap-1 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={includeCasio}
-                  onChange={(e) => setIncludeCasio(e.target.checked)}
-                  className="accent-[#0d7377]"
-                />
-                <Calculator className="w-3 h-3 text-[#0d7377]" />
-                <span>Hướng dẫn CASIO</span>
-              </label>
-
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="checkbox"
                   checked={includeFillBlanks}
                   onChange={(e) => setIncludeFillBlanks(e.target.checked)}
                   className="accent-[#0d7377]"
                 />
                 <span>Ô điền khuyết (...)</span>
+              </label>
+
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeHomework}
+                  onChange={(e) => setIncludeHomework(e.target.checked)}
+                  className="accent-[#0d7377]"
+                />
+                <span>Bài tập về nhà</span>
               </label>
             </div>
 
@@ -699,7 +701,7 @@ export default function WorksheetBuilderPanel({
             onChange={(e) => setExtraNote(e.target.value)}
             rows={2}
             className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
-            placeholder="Ghi chú thêm nếu cần (không bắt buộc, VD: tập trung phần tìm tiệm cận, thêm 2 ví dụ CASIO)..."
+            placeholder="Ghi chú thêm nếu cần (không bắt buộc, VD: tập trung phần tìm tiệm cận, thêm 2 ví dụ minh họa)..."
           />
         </div>
 
