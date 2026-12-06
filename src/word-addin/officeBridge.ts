@@ -460,6 +460,13 @@ export async function insertAiContentIntoWord(
       cursor.insertText('', window.Word.InsertLocation.replace);
       await context.sync();
       let hasInsertedAny = false;
+      let pendingSyncCount = 0;
+      const syncBatchIfNeeded = async (force = false) => {
+        if (force ? pendingSyncCount > 0 : pendingSyncCount >= 12) {
+          await context.sync();
+          pendingSyncCount = 0;
+        }
+      };
 
       for (let i = 0; i < lines.length; i++) {
         let line = lines[i];
@@ -579,9 +586,10 @@ export async function insertAiContentIntoWord(
                 const ooxmlRange = hasInsertedAny
                   ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
                   : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
-                await context.sync();
                 cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
                 hasInsertedAny = true;
+                pendingSyncCount += 1;
+                await syncBatchIfNeeded();
                 continue;
               } catch {
                 // Fallback sang insertText nếu Word từ chối OOXML
@@ -603,9 +611,10 @@ export async function insertAiContentIntoWord(
             para.spaceBefore = 0;
             para.spaceAfter = 2;
             para.leftIndent = 14;
-            await context.sync();
             cursor = para.getRange(window.Word.RangeLocation.end);
             hasInsertedAny = true;
+            pendingSyncCount += 1;
+            await syncBatchIfNeeded();
           }
           i += 3;
           continue;
@@ -633,9 +642,10 @@ export async function insertAiContentIntoWord(
             const ooxmlRange = hasInsertedAny
               ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
               : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
-            await context.sync();
             cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
             hasInsertedAny = true;
+            pendingSyncCount += 1;
+            await syncBatchIfNeeded();
             continue;
           } catch {
             // Fallback sang insertText nếu Word từ chối OOXML
@@ -667,10 +677,12 @@ export async function insertAiContentIntoWord(
             para.font.underline = window.Word.UnderlineType?.single ?? 'Single';
           }
         }
-        await context.sync();
         cursor = para.getRange(window.Word.RangeLocation.end);
         hasInsertedAny = true;
+        pendingSyncCount += 1;
+        await syncBatchIfNeeded();
       }
+      await syncBatchIfNeeded(true);
     });
 
     return {

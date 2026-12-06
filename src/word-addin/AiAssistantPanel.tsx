@@ -498,40 +498,70 @@ export default function AiAssistantPanel({
 
     const models = Array.from(
       new Set([
-        ...(cachedModel && !/lite/i.test(cachedModel) ? [cachedModel] : []),
+        cachedModel,
         'gemini-3.8-flash',
         'gemini-3.5-flash',
         'gemini-3.5-flash-lite',
-        cachedModel,
+        'gemini-2.5-flash',
+        'gemini-2.0-flash',
       ].filter(Boolean))
     );
+    const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
+    const maxOutputTokens = isHeavyTask ? 8192 : 4096;
+    const perReqTimeoutMs = isHeavyTask ? 35000 : 18000;
     let lastErr = '';
 
     for (const key of keys) {
       for (const model of models) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-          const r = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts }],
-              generationConfig: { temperature: 0.3, maxOutputTokens: 8192 },
-            }),
-          });
-          const json = await r.json();
-          const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (r.ok && text) {
-            try {
-              localStorage.setItem(STORAGE_MODEL_ID, model);
-            } catch {
-              // ignore
+        const supportsThinking = /(?:2\.5|3\.)/i.test(model);
+        const attemptConfigs: (Record<string, any> | null)[] = supportsThinking
+          ? [
+              {
+                temperature: 0.3,
+                maxOutputTokens,
+                thinkingConfig: { thinkingBudget: isHeavyTask ? 512 : 0 },
+              },
+              { temperature: 0.3, maxOutputTokens },
+            ]
+          : [{ temperature: 0.3, maxOutputTokens }];
+
+        for (const genConfig of attemptConfigs) {
+          if (!genConfig) continue;
+          const reqController = new AbortController();
+          const reqTimer = setTimeout(() => reqController.abort(), perReqTimeoutMs);
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+            const r = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: reqController.signal,
+              body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: genConfig,
+              }),
+            });
+            const json = await r.json();
+            const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (r.ok && text) {
+              try {
+                localStorage.setItem(STORAGE_MODEL_ID, model);
+              } catch {
+                // ignore
+              }
+              return text;
             }
-            return text;
+            const errMsg = json?.error?.message || `HTTP ${r.status}`;
+            lastErr = errMsg;
+            if (/thinking/i.test(errMsg) && genConfig.thinkingConfig) {
+              continue; // Thử lại ngay cùng model nhưng bỏ thinkingConfig
+            }
+            break;
+          } catch (e: any) {
+            lastErr = e?.name === 'AbortError' ? `Quá thời gian chờ (${model})` : e?.message || String(e);
+            break;
+          } finally {
+            clearTimeout(reqTimer);
           }
-          lastErr = json?.error?.message || `HTTP ${r.status}`;
-        } catch (e: any) {
-          lastErr = e?.message || String(e);
         }
       }
     }

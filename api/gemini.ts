@@ -90,7 +90,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const modelsPool = Array.from(
-      new Set([model, cachedWorkingModel, ...DEFAULT_MODELS].filter(Boolean) as string[])
+      new Set([cachedWorkingModel, model, ...DEFAULT_MODELS, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(Boolean) as string[])
     );
     const errors: string[] = [];
 
@@ -98,23 +98,47 @@ export default async function handler(req: any, res: any) {
       const client = new GoogleGenAI({ apiKey: currentKey });
       const tryModels = async (pool: string[]) => {
         for (const modelName of pool) {
-          try {
-            const response = await client.models.generateContent({
-              model: modelName,
-              contents,
-              config: {
-                temperature: typeof temperature === 'number' ? temperature : 0.4,
-                maxOutputTokens: 4096,
-              },
-            });
-            if (response?.text) {
-              cachedWorkingModel = modelName;
-              return response.text;
+          const supportsThinking = /(?:2\.5|3\.)/i.test(modelName);
+          const configs: Record<string, any>[] = supportsThinking
+            ? [
+                {
+                  temperature: typeof temperature === 'number' ? temperature : 0.4,
+                  maxOutputTokens: 4096,
+                  thinkingConfig: { thinkingBudget: 0 },
+                },
+                {
+                  temperature: typeof temperature === 'number' ? temperature : 0.4,
+                  maxOutputTokens: 4096,
+                },
+              ]
+            : [
+                {
+                  temperature: typeof temperature === 'number' ? temperature : 0.4,
+                  maxOutputTokens: 4096,
+                },
+              ];
+
+          for (const cfg of configs) {
+            try {
+              const response = await client.models.generateContent({
+                model: modelName,
+                contents,
+                config: cfg,
+              });
+              if (response?.text) {
+                cachedWorkingModel = modelName;
+                return response.text;
+              }
+              break;
+            } catch (err: any) {
+              const msg = err?.message || String(err);
+              errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
+              if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
+              if (/thinking/i.test(msg) && cfg.thinkingConfig) {
+                continue;
+              }
+              break;
             }
-          } catch (err: any) {
-            const msg = err?.message || String(err);
-            errors.push(`[...${currentKey.slice(-4)}/${modelName}]: ${msg}`);
-            if (/API_KEY_INVALID|key not valid/i.test(msg)) return 'INVALID_KEY';
           }
         }
         return null;
