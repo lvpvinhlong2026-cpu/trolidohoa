@@ -250,7 +250,7 @@ export async function replaceDocumentOrSelectionTextInWord(
 }
 
 export interface InsertAiContentOptions {
-  formulaMode: 'omml' | 'latex' | 'unicode';
+  formulaMode: 'mathtype' | 'omml' | 'latex' | 'unicode';
   underlineCorrect: boolean;
   autoDrawGraphs: boolean;
   widthCm?: number;
@@ -259,12 +259,12 @@ export interface InsertAiContentOptions {
   uploadedImages?: { id: string; dataUrl: string }[];
 }
 
-interface ParsedOptionLine {
+export interface ParsedOptionLine {
   line: string;
   isCorrect: boolean;
 }
 
-function parseOptionMarker(rawLine: string): ParsedOptionLine {
+export function parseOptionMarker(rawLine: string): ParsedOptionLine {
   let line = rawLine;
   let isCorrect = false;
   if (/^\s*\*([A-Da-d]\s*[\.\)])/i.test(line)) {
@@ -301,7 +301,7 @@ function estimateOptionDisplayLength(optionLine: string): number {
   return s.length;
 }
 
-function tryConsumeFourMcqOptions(
+export function tryConsumeFourMcqOptions(
   lines: string[],
   startIndex: number
 ): ParsedOptionLine[] | null {
@@ -324,7 +324,7 @@ function tryConsumeFourMcqOptions(
  * Tự động bố trí 4 phương án A, B, C, D thành 1 dòng (4 cột), 2 dòng (2x2) hoặc 4 dòng (1 cột)
  * tùy theo độ dài phương án dài nhất.
  */
-function layoutMcqOptions(opts: ParsedOptionLine[]): {
+export function layoutMcqOptions(opts: ParsedOptionLine[]): {
   rows: ParsedOptionLine[][];
   tabStopsTwips: number[];
 } {
@@ -353,7 +353,7 @@ function layoutMcqOptions(opts: ParsedOptionLine[]): {
 /**
  * Chuyển đổi mã SVG hình vẽ hình học sang chuỗi base64 PNG nền trắng độ phân giải cao (3x) để chèn vào Word.
  */
-async function svgMarkupToPngBase64(svgMarkup: string): Promise<string | null> {
+export async function svgMarkupToPngBase64(svgMarkup: string): Promise<string | null> {
   return new Promise((resolve) => {
     try {
       let width = 320;
@@ -606,7 +606,7 @@ export async function insertAiContentIntoWord(
         if (fourOptions) {
           const { rows, tabStopsTwips } = layoutMcqOptions(fourOptions);
           for (const row of rows) {
-            if (formulaMode === 'omml') {
+            if (formulaMode === 'omml' || formulaMode === 'mathtype') {
               try {
                 const ooxml = buildWordMultiOptionParagraphOoxml(
                   row.map((opt) => ({
@@ -618,6 +618,7 @@ export async function insertAiContentIntoWord(
                     indentLeftTwips: 280,
                     spaceAfterTwips: 40,
                     tabStopsTwips,
+                    formulaMode,
                   }
                 );
                 const ooxmlRange = hasInsertedAny
@@ -666,8 +667,8 @@ export async function insertAiContentIntoWord(
         const isOptionLine = /^[A-Da-d][\.\)]\s+/.test(line);
         const isDottedLine = /^\.{10,}$/.test(line.trim());
 
-        // Nếu chọn Equation Word (OMML), dùng OOXML để chèn từng đoạn chuẩn đẹp
-        if (formulaMode === 'omml') {
+        // Nếu chọn Equation Word (OMML) hoặc MathType (OLE), dùng OOXML để chèn từng đoạn chuẩn đẹp
+        if (formulaMode === 'omml' || formulaMode === 'mathtype') {
           try {
             const ooxml = buildWordParagraphOoxml(line, {
               underlineLabel: isCorrectLine && underlineCorrect,
@@ -675,6 +676,7 @@ export async function insertAiContentIntoWord(
               indentLeftTwips: isOptionLine ? 280 : 0,
               spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : isDottedLine ? 20 : 0,
               spaceAfterTwips: isOptionLine ? 40 : isDottedLine ? 80 : 60,
+              formulaMode,
             });
             const ooxmlRange = hasInsertedAny
               ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)

@@ -1,5 +1,6 @@
 ﻿import katex from 'katex';
 import { mml2omml } from 'mathml2omml';
+import { latexToMathTypeObject, MathTypeObjectData } from './latexToMathType';
 
 function escapeXml(str: string): string {
   return str
@@ -39,6 +40,86 @@ export function latexToOmmlFragment(latex: string): string | null {
   }
 }
 
+export type WordFormulaMode = 'mathtype' | 'omml' | 'latex' | 'unicode';
+
+export interface MathTypeAttachment {
+  imgRelId: string;
+  oleRelId: string;
+  imgTarget: string;
+  oleTarget: string;
+  data: MathTypeObjectData;
+}
+
+export interface MathTypeCollector {
+  nextRelId: () => string;
+  nextObjIndex: () => number;
+  attachments: MathTypeAttachment[];
+  shapetypeEmitted: boolean;
+}
+
+export function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+const VML_SHAPETYPE_T75 =
+  '<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">' +
+  '<v:stroke joinstyle="miter"/>' +
+  '<v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/>' +
+  '<v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/>' +
+  '<v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas>' +
+  '<v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/>' +
+  '</v:shapetype>';
+
+export function buildMathTypeObjectRunXml(
+  mtData: MathTypeObjectData,
+  collector: MathTypeCollector
+): string {
+  const idx = collector.nextObjIndex();
+  const imgRelId = collector.nextRelId();
+  const oleRelId = collector.nextRelId();
+  const imgTarget = `media/mt_img_${idx}.emf`;
+  const oleTarget = `embeddings/mt_ole_${idx}.bin`;
+
+  collector.attachments.push({
+    imgRelId,
+    oleRelId,
+    imgTarget,
+    oleTarget,
+    data: mtData,
+  });
+
+  const shapeId = `_x0000_i${1024 + idx}`;
+  const objectId = `_${1500000000 + idx}`;
+  const dxaOrig = Math.max(120, Math.round(mtData.widthPt * 20));
+  const dyaOrig = Math.max(120, Math.round(mtData.heightPt * 20));
+  const includeShapetype = !collector.shapetypeEmitted;
+  collector.shapetypeEmitted = true;
+
+  const posXml =
+    mtData.positionHalfPt !== 0
+      ? `<w:rPr><w:position w:val="${mtData.positionHalfPt}"/></w:rPr>`
+      : '';
+
+  return (
+    `<w:r>${posXml}` +
+    `<w:object w:dxaOrig="${dxaOrig}" w:dyaOrig="${dyaOrig}">` +
+    (includeShapetype ? VML_SHAPETYPE_T75 : '') +
+    `<v:shape id="${shapeId}" type="#_x0000_t75" style="width:${mtData.widthPt}pt;height:${mtData.heightPt}pt" o:ole="">` +
+    `<v:imagedata r:id="${imgRelId}" o:title=""/>` +
+    `</v:shape>` +
+    `<o:OLEObject Type="Embed" ProgID="Equation.DSMT4" ShapeID="${shapeId}" DrawAspect="Content" ObjectID="${objectId}" r:id="${oleRelId}"/>` +
+    `</w:object></w:r>`
+  );
+}
+
 export interface WordParagraphOoxmlOptions {
   /** Gạch chân nhãn đáp án (vd: A. hoặc a)) */
   underlineLabel?: boolean;
@@ -52,6 +133,8 @@ export interface WordParagraphOoxmlOptions {
   spaceBeforeTwips?: number;
   /** Các điểm dừng Tab (twips) để căn cột đáp án A, B, C, D */
   tabStopsTwips?: number[];
+  /** Chế độ công thức: 'omml' (mặc định) hoặc 'mathtype' */
+  formulaMode?: 'omml' | 'mathtype' | 'latex';
 }
 
 export interface WordMultiOptionItem {
@@ -71,10 +154,12 @@ function makeTextRun(text: string, bold = false, fontSizeHalfPt = 24): string {
   return `<w:r><w:rPr>${rPrParts.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 }
 
-function buildOoxmlRunsForSegment(
+export function buildOoxmlRunsForSegment(
   line: string,
   underlineLabel = false,
-  boldPrefix = false
+  boldPrefix = false,
+  formulaMode: 'omml' | 'mathtype' | 'latex' = 'omml',
+  mtCollector?: MathTypeCollector
 ): string[] {
   const runs: string[] = [];
 
@@ -120,10 +205,19 @@ function buildOoxmlRunsForSegment(
 
     if (isDisplay || isInline) {
       const latex = isDisplay ? part.slice(2, -2) : part.slice(1, -1);
-      const omml = latexToOmmlFragment(latex);
-      if (omml) {
-        runs.push(omml);
-        continue;
+      if (formulaMode === 'mathtype' && mtCollector) {
+        const mtObj = latexToMathTypeObject(latex);
+        if (mtObj) {
+          runs.push(buildMathTypeObjectRunXml(mtObj, mtCollector));
+          continue;
+        }
+      }
+      if (formulaMode !== 'latex') {
+        const omml = latexToOmmlFragment(latex);
+        if (omml) {
+          runs.push(omml);
+          continue;
+        }
       }
     }
 
@@ -141,7 +235,7 @@ function buildOoxmlRunsForSegment(
   return runs;
 }
 
-function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string {
+export function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string {
   const {
     indentLeftTwips = 0,
     spaceAfterTwips = 60,
@@ -166,25 +260,68 @@ function buildParagraphPropertiesXml(options: WordParagraphOoxmlOptions): string
   return `<w:pPr>${pPrParts.join('')}</w:pPr>`;
 }
 
-function wrapParagraphOoxml(pPr: string, runsXml: string): string {
+function createLocalMathTypeCollector(): MathTypeCollector {
+  let relCounter = 1;
+  let objCounter = 0;
+  return {
+    nextRelId: () => `rIdMt${relCounter++}`,
+    nextObjIndex: () => ++objCounter,
+    attachments: [],
+    shapetypeEmitted: false,
+  };
+}
+
+function wrapParagraphOoxml(
+  pPr: string,
+  runsXml: string,
+  mtCollector?: MathTypeCollector
+): string {
+  const attachments = mtCollector?.attachments ?? [];
+  const docRelsPart =
+    attachments.length > 0
+      ? `\n  <pkg:part pkg:name="/word/_rels/document.xml.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+    <pkg:xmlData>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        ${attachments
+          .map(
+            (att) =>
+              `<Relationship Id="${att.imgRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${att.imgTarget}"/>` +
+              `<Relationship Id="${att.oleRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="${att.oleTarget}"/>`
+          )
+          .join('\n        ')}
+      </Relationships>
+    </pkg:xmlData>
+  </pkg:part>`
+      : '';
+
+  const binaryParts = attachments
+    .map(
+      (att) =>
+        `\n  <pkg:part pkg:name="/word/${att.imgTarget}" pkg:contentType="image/x-emf" pkg:compression="store">` +
+        `\n    <pkg:binaryData>${uint8ToBase64(att.data.emfBin)}</pkg:binaryData>\n  </pkg:part>` +
+        `\n  <pkg:part pkg:name="/word/${att.oleTarget}" pkg:contentType="application/vnd.openxmlformats-officedocument.oleObject" pkg:compression="store">` +
+        `\n    <pkg:binaryData>${uint8ToBase64(att.data.oleBin)}</pkg:binaryData>\n  </pkg:part>`
+    )
+    .join('');
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">
-  <pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-package.relationships+xml">
+  <pkg:part pkg:name="/_rels/.rels" pkg:contentType="application/vnd.openxmlformats-officedocument.relationships+xml">
     <pkg:xmlData>
       <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
         <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
       </Relationships>
     </pkg:xmlData>
-  </pkg:part>
+  </pkg:part>${docRelsPart}
   <pkg:part pkg:name="/word/document.xml" pkg:contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml">
     <pkg:xmlData>
-      <w:document xmlns:w="http://schemas.microsoft.com/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
         <w:body>
           <w:p>${pPr}${runsXml}</w:p>
         </w:body>
       </w:document>
     </pkg:xmlData>
-  </pkg:part>
+  </pkg:part>${binaryParts}
 </pkg:package>`;
 }
 
@@ -196,10 +333,11 @@ export function buildWordParagraphOoxml(
   line: string,
   options: WordParagraphOoxmlOptions = {}
 ): string {
-  const { underlineLabel = false, boldPrefix = false } = options;
-  const runs = buildOoxmlRunsForSegment(line, underlineLabel, boldPrefix);
+  const { underlineLabel = false, boldPrefix = false, formulaMode = 'omml' } = options;
+  const mtCollector = formulaMode === 'mathtype' ? createLocalMathTypeCollector() : undefined;
+  const runs = buildOoxmlRunsForSegment(line, underlineLabel, boldPrefix, formulaMode, mtCollector);
   const pPr = buildParagraphPropertiesXml(options);
-  return wrapParagraphOoxml(pPr, runs.join(''));
+  return wrapParagraphOoxml(pPr, runs.join(''), mtCollector);
 }
 
 /**
@@ -209,6 +347,8 @@ export function buildWordMultiOptionParagraphOoxml(
   items: WordMultiOptionItem[],
   options: WordParagraphOoxmlOptions = {}
 ): string {
+  const { formulaMode = 'omml' } = options;
+  const mtCollector = formulaMode === 'mathtype' ? createLocalMathTypeCollector() : undefined;
   const allRuns: string[] = [];
   items.forEach((item, idx) => {
     if (idx > 0) {
@@ -218,10 +358,12 @@ export function buildWordMultiOptionParagraphOoxml(
       ...buildOoxmlRunsForSegment(
         item.text,
         Boolean(item.underlineLabel),
-        item.boldPrefix ?? true
+        item.boldPrefix ?? true,
+        formulaMode,
+        mtCollector
       )
     );
   });
   const pPr = buildParagraphPropertiesXml(options);
-  return wrapParagraphOoxml(pPr, allRuns.join(''));
+  return wrapParagraphOoxml(pPr, allRuns.join(''), mtCollector);
 }

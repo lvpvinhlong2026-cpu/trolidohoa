@@ -16,7 +16,6 @@ import {
   Image as ImageIcon,
   Eye,
   Code2,
-  Crop,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
 import {
@@ -29,7 +28,6 @@ import {
   resolveAiAutoCrops,
 } from '../utils/lessonFileExtractor';
 import MathJaxRenderer from '../components/MathJaxRenderer';
-import ImageCropModal from '../components/ImageCropModal';
 import {
   DEFAULT_GEMINI_MODELS,
   discoverDirectModels,
@@ -42,6 +40,8 @@ import {
   STORAGE_MODEL_ID,
 } from '../utils/geminiClientHelpers';
 import { getSelectedTextFromWord, insertAiContentIntoWord } from './officeBridge';
+import { exportExamToDocxBlob } from '../utils/docxExporter';
+import { WordFormulaMode } from '../utils/latexToOoxml';
 
 type TaskGroup = 'exam' | 'similar' | 'full_exam' | 'worksheet';
 type QuestionTemplate = 'mc4' | 'tf7991' | 'short' | 'essay';
@@ -120,15 +120,8 @@ export default function AiAssistantPanel({
   const [briefSolution, setBriefSolution] = useState<boolean>(false);
 
   const [prompt, setPrompt] = useState<string>('');
-  const [formulaMode, setFormulaMode] = useState<'omml' | 'latex' | 'unicode'>(
-    isWordHost ? 'omml' : 'latex'
-  );
-
-  useEffect(() => {
-    if (isWordHost) {
-      setFormulaMode((prev) => (prev === 'latex' ? 'omml' : prev));
-    }
-  }, [isWordHost]);
+  const [formulaMode, setFormulaMode] = useState<WordFormulaMode>('mathtype');
+  const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
 
@@ -145,7 +138,6 @@ export default function AiAssistantPanel({
     hieu: boolean;
     vandung: boolean;
   }>({ biet: true, hieu: true, vandung: true });
-  const [croppingImage, setCroppingImage] = useState<ExtractedLessonImage | null>(null);
 
   const [showApiKeys, setShowApiKeys] = useState<boolean>(false);
   const [apiKeysText, setApiKeysText] = useState<string>(() => readStoredApiKeys());
@@ -787,6 +779,45 @@ export default function AiAssistantPanel({
     onToast('Đã sao chép văn bản kết quả!', 'success');
   };
 
+  const handleDownloadDocx = async () => {
+    if (!resultText.trim()) return;
+    setIsExportingDocx(true);
+    try {
+      const blob = await exportExamToDocxBlob(resultText, {
+        formulaMode,
+        underlineCorrect,
+        autoDrawGraphs,
+        widthCm: widthCm || 7,
+        renderVisualBlob:
+          renderVisualBlob ??
+          (async (kind, expr) => {
+            const asset = await renderAiVisualAsset(kind, expr);
+            return asset?.blob ?? null;
+          }),
+        uploadedImages: extractedImages.map((img) => ({
+          id: img.id,
+          dataUrl: img.dataUrl,
+        })),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `DeThi_AI_${formulaMode === 'mathtype' ? 'MathType' : formulaMode}.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onToast(
+        formulaMode === 'mathtype'
+          ? 'Đã tải file Word (.docx) chứa công thức MathType!'
+          : 'Đã tải file Word (.docx) thành công!',
+        'success'
+      );
+    } catch (err: any) {
+      onToast(err?.message || 'Lỗi khi xuất file Word (.docx).', 'error');
+    } finally {
+      setIsExportingDocx(false);
+    }
+  };
+
   const handleCopyFigure = async (fig: RenderedFigure) => {
     try {
       if (navigator.clipboard && window.ClipboardItem) {
@@ -1074,56 +1105,6 @@ export default function AiAssistantPanel({
                 <X className="w-3 h-3" />
               </button>
             </div>
-
-            {extractedImages.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {extractedImages.map((img, idx) => (
-                  <div
-                    key={img.id}
-                    className="relative rounded border border-slate-200 bg-white p-1 flex flex-col items-center gap-1"
-                    title={img.label}
-                  >
-                    <img
-                      src={img.dataUrl}
-                      alt={img.label}
-                      className="h-16 max-w-28 object-contain rounded"
-                    />
-                    <div className="w-full flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-mono text-slate-500">{img.tag}</span>
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setCroppingImage(img)}
-                          className="px-1 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[9px] font-semibold flex items-center gap-0.5"
-                          title="Cắt vùng hình ảnh để đưa vào phiếu"
-                        >
-                          <Crop className="w-2.5 h-2.5" />
-                          <span>Cắt</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = extractedImages
-                              .filter((_, i) => i !== idx)
-                              .map((item, newIdx) => ({
-                                ...item,
-                                id: `image_${newIdx + 1}`,
-                                tag: `[HÌNH_${newIdx + 1}]`,
-                              }));
-                            setExtractedImages(next);
-                            setRefImageDataUrl(next[0]?.dataUrl ?? null);
-                          }}
-                          className="p-0.5 rounded bg-slate-50 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200"
-                          title="Xóa hình này"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         )}
 
@@ -1247,10 +1228,11 @@ export default function AiAssistantPanel({
 
           <select
             value={formulaMode}
-            onChange={(e) => setFormulaMode(e.target.value as 'omml' | 'latex' | 'unicode')}
+            onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
             className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium"
             title="Định dạng công thức"
           >
+            <option value="mathtype">MathType (Trực tiếp)</option>
             <option value="omml">Equation Word (Tự động)</option>
             <option value="latex">LaTeX (MathType Alt+\)</option>
             <option value="unicode">Unicode</option>
@@ -1453,46 +1435,24 @@ export default function AiAssistantPanel({
             </button>
             <button
               type="button"
+              onClick={handleDownloadDocx}
+              disabled={isExportingDocx}
+              title="Tải file Word (.docx) chứa trực tiếp công thức đã chọn"
+              className="px-2.5 py-2 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
+            >
+              {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              <span>Tải .docx</span>
+            </button>
+            <button
+              type="button"
               onClick={handleCopyResult}
-              className="px-3 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
+              className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
             >
               <Copy className="w-3.5 h-3.5" />
               <span>Copy</span>
             </button>
           </div>
         </div>
-      )}
-
-      {croppingImage && (
-        <ImageCropModal
-          imageUrl={croppingImage.dataUrl}
-          imageLabel={croppingImage.label}
-          onClose={() => setCroppingImage(null)}
-          onApply={(croppedDataUrl, mode) => {
-            if (mode === 'replace') {
-              const next = extractedImages.map((item) =>
-                item.id === croppingImage.id
-                  ? { ...item, dataUrl: croppedDataUrl, label: `${item.label} (đã cắt)` }
-                  : item
-              );
-              setExtractedImages(next);
-              setRefImageDataUrl(next[0]?.dataUrl ?? null);
-              onToast(`Đã cắt và cập nhật ${croppingImage.tag}!`, 'success');
-            } else {
-              const newIdx = extractedImages.length + 1;
-              const newImg: ExtractedLessonImage = {
-                id: `image_${newIdx}`,
-                tag: `[HÌNH_${newIdx}]`,
-                dataUrl: croppedDataUrl,
-                label: `Hình cắt ${newIdx}`,
-              };
-              const next = [...extractedImages, newImg];
-              setExtractedImages(next);
-              onToast(`Đã thêm ảnh cắt mới ${newImg.tag}!`, 'success');
-            }
-            setCroppingImage(null);
-          }}
-        />
       )}
     </div>
   );
