@@ -13,14 +13,154 @@ export interface ExtractedLessonImage {
   label: string;
 }
 
+export interface ExtractedLessonPage {
+  page: number;
+  text: string;
+}
+
 export interface ExtractedLessonContent {
   text: string;
   images: ExtractedLessonImage[];
+  pages?: ExtractedLessonPage[];
   notice?: string;
 }
 
-const MAX_TEXT_CHARS = 24000;
+const MAX_TEXT_CHARS = 80000;
 const MAX_IMAGES = 10;
+
+function romanToInt(roman: string): number | null {
+  const map: Record<string, number> = { i: 1, v: 5, x: 10 };
+  const s = roman.toLowerCase().trim();
+  if (!/^[ivx]+$/.test(s)) return null;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = map[s[i]];
+    const next = i + 1 < s.length ? map[s[i + 1]] : 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total;
+}
+
+function extractRequestedChapters(prompt: string): number[] {
+  const chapters = new Set<number>();
+  // Khớp "chương I và II", "chương 1, 2", "chương I, II, III"
+  const multiRe = /chương\s+([ivx\d]+(?:\s*(?:,|và|&|-|đến|tới)\s*[ivx\d]+)*)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = multiRe.exec(prompt)) !== null) {
+    const tokens = m[1].match(/[ivx]+|\d+/gi) ?? [];
+    for (const tok of tokens) {
+      const n = /^\d+$/.test(tok) ? Number(tok) : romanToInt(tok);
+      if (n && n >= 1 && n <= 20) chapters.add(n);
+    }
+  }
+  return Array.from(chapters).sort((a, b) => a - b);
+}
+
+function buildRepresentativePdfText(pages: ExtractedLessonPage[], maxChars: number): string {
+  const full = pages.map((p) => `[Trang ${p.page}]\n${p.text}`).join('\n\n');
+  if (full.length <= maxChars) return full;
+
+  const selected: string[] = [];
+  let used = 0;
+  // Giữ 4 trang đầu (bìa, mục lục)
+  const headCount = Math.min(4, pages.length);
+  for (let i = 0; i < headCount; i++) {
+    const chunk = `[Trang ${pages[i].page}]\n${pages[i].text}`;
+    selected.push(chunk);
+    used += chunk.length + 2;
+  }
+
+  // Phân bổ đều ngân sách còn lại cho phần thân từ trang 5 đến hết sách
+  const restPages = pages.slice(headCount);
+  if (restPages.length > 0 && used < maxChars) {
+    const budget = maxChars - used;
+    const avgLen = Math.max(400, restPages.reduce((s, p) => s + p.text.length + 15, 0) / restPages.length);
+    const targetPages = Math.max(8, Math.floor(budget / avgLen));
+    const step = Math.max(1, restPages.length / targetPages);
+    const seen = new Set<number>();
+    for (let idx = 0; idx < restPages.length && used < maxChars; idx += step) {
+      const pIdx = Math.min(restPages.length - 1, Math.floor(idx));
+      if (seen.has(pIdx)) continue;
+      seen.add(pIdx);
+      const chunk = `[Trang ${restPages[pIdx].page}]\n${restPages[pIdx].text}`;
+      if (used + chunk.length + 2 > maxChars) break;
+      selected.push(chunk);
+      used += chunk.length + 2;
+    }
+  }
+  return selected.join('\n\n');
+}
+
+/**
+ * Chọn lọc các trang phù hợp nhất với yêu cầu chương/bài trong prompt của giáo viên
+ * (giúp file SGK dài cả trăm trang vẫn cung cấp đầy đủ Chương II, III... cho AI).
+ */
+export function selectRelevantLessonText(
+  pages: ExtractedLessonPage[] | undefined,
+  fallbackText: string,
+  userPrompt: string,
+  maxChars = 65000
+): string {
+  if (!pages || pages.length === 0) {
+    return fallbackText.slice(0, maxChars);
+  }
+  const full = pages.map((p) => `[Trang ${p.page}]\n${p.text}`).join('\n\n');
+  if (full.length <= maxChars) return full;
+
+  const requestedChapters = extractRequestedChapters(userPrompt);
+  if (requestedChapters.length === 0) {
+    return buildRepresentativePdfText(pages, maxChars);
+  }
+
+  // Tìm trang bắt đầu từng chương trong sách (tự động bỏ qua các trang Mục lục)
+  const chapterStarts = new Map<number, number>();
+  for (let i = 0; i < pages.length; i++) {
+    const t = pages[i].text;
+    const isTocPage = /MỤC\s*LỤC/i.test(t);
+    const allMatches = Array.from(t.matchAll(/\bCHƯƠNG\s+([IVX]+|\d+)\b/gi));
+    const distinctInPage = new Set<number>();
+    for (const m of allMatches) {
+      const num = /^\d+$/.test(m[1]) ? Number(m[1]) : romanToInt(m[1]);
+      if (num && num >= 1 && num <= 20) distinctInPage.add(num);
+    }
+    // Trang mục lục thường liệt kê >= 2 chương hoặc có chữ "MỤC LỤC"
+    if (isTocPage || distinctInPage.size >= 2) continue;
+    if (distinctInPage.size === 1) {
+      const num = Array.from(distinctInPage)[0];
+      if (!chapterStarts.has(num)) {
+        chapterStarts.set(num, i);
+      }
+    }
+  }
+
+  const chosenIndices = new Set<number>();
+  // Luôn kèm tối đa 4 trang đầu (Mục lục)
+  const tocHead = Math.min(4, pages.length);
+  for (let i = 0; i < tocHead; i++) chosenIndices.add(i);
+
+  const sortedChapterEntries = Array.from(chapterStarts.entries()).sort((a, b) => a[1] - b[1]);
+  for (const chNum of requestedChapters) {
+    const startIdx = chapterStarts.get(chNum);
+    if (startIdx === undefined) continue;
+    const nextEntry = sortedChapterEntries.find(([, idx]) => idx > startIdx);
+    const endIdx = nextEntry ? nextEntry[1] : pages.length;
+    for (let i = startIdx; i < endIdx; i++) {
+      chosenIndices.add(i);
+    }
+  }
+
+  // Nếu không tìm thấy đủ tất cả các chương được yêu cầu (ví dụ tiêu đề chương là ảnh scan),
+  // fallback sang lấy mẫu trải đều toàn bộ sách để đảm bảo không bỏ sót Chương II/III.
+  const missingAnyRequested = requestedChapters.some((c) => !chapterStarts.has(c));
+  if (chosenIndices.size <= tocHead || missingAnyRequested) {
+    return buildRepresentativePdfText(pages, maxChars);
+  }
+
+  const chosenPages = Array.from(chosenIndices)
+    .sort((a, b) => a - b)
+    .map((idx) => pages[idx]);
+  return buildRepresentativePdfText(chosenPages, maxChars);
+}
 
 /**
  * Nén ảnh sang JPEG kích thước hợp lý (mặc định tối đa 1280px, chất lượng 0.78)
@@ -192,8 +332,8 @@ export async function extractLessonFromFile(
     const loadingTask = pdfjsLib.getDocument({ data: buffer.slice(0) });
     const pdf = await loadingTask.promise;
 
-    const maxPages = Math.min(pdf.numPages, 15);
-    const pageTexts: string[] = [];
+    const maxPages = Math.min(pdf.numPages, 160);
+    const pages: ExtractedLessonPage[] = [];
     for (let p = 1; p <= maxPages; p++) {
       const page = await pdf.getPage(p);
       const textContent = await page.getTextContent();
@@ -203,7 +343,7 @@ export async function extractLessonFromFile(
         .replace(/\s+/g, ' ')
         .trim();
       if (pageStr) {
-        pageTexts.push(`[Trang ${p}]\n${pageStr}`);
+        pages.push({ page: p, text: pageStr });
       }
     }
 
@@ -226,7 +366,7 @@ export async function extractLessonFromFile(
     }
 
     // Render tối đa 3 trang đầu của PDF (scale 3.5 ~ 252+ DPI) để AI nhìn rõ và cắt đồ thị/chú thích sắc nét
-    const combinedText = pageTexts.join('\n\n').slice(0, MAX_TEXT_CHARS);
+    const combinedText = buildRepresentativePdfText(pages, MAX_TEXT_CHARS);
     const pagesToRender = Math.min(pdf.numPages, 3);
     const pageImages: ExtractedLessonImage[] = [];
     for (let p = 1; p <= pagesToRender; p++) {
@@ -253,10 +393,11 @@ export async function extractLessonFromFile(
     return {
       text: combinedText,
       images,
+      pages,
       notice:
         pdf.numPages > maxPages
           ? `Đã đọc ${maxPages}/${pdf.numPages} trang đầu của tệp PDF.`
-          : undefined,
+          : `Đã đọc toàn bộ ${pdf.numPages} trang của tệp PDF.`,
     };
   }
 

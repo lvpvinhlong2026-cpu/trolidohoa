@@ -1,4 +1,4 @@
-import { analyzeFunction, parseFunctionCoeffs, renderBBTToCanvas } from './bbtEngine';
+import { analyzeFunction, BBTData, BBTPoint, parseFunctionCoeffs, renderBBTToCanvas } from './bbtEngine';
 import { GraphConfig, renderGraphToCanvas } from './functionGraphEngine';
 import { cropCanvasWithMargin } from './wordAutoCropExport';
 import { MATH_FONT_FAMILIES, MathFontChoice, MathStrokeChoice } from '../components/MathFontSelector';
@@ -13,6 +13,151 @@ export interface VisualRenderOptions {
   isBoldLabels?: boolean;
   isItalicLabels?: boolean;
   fontSize?: number;
+}
+
+/**
+ * Tự động tách các thẻ vẽ hình/đồ thị/BBT bị AI viết inline (cùng dòng với chữ) ra thành dòng riêng biệt
+ * để bộ xem trước, bộ xuất Word Add-in và bộ xuất .docx nhận diện chính xác 100%.
+ */
+export function normalizeInlineVisualTags(text: string): string {
+  if (!text) return text;
+  const normalized = text.replace(/\r\n/g, '\n');
+  return normalized
+    .replace(
+      /([^\n])\s*(\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT|VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:[^\]]+\])/gi,
+      '$1\n$2'
+    )
+    .replace(
+      /(\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT|VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:[^\]]+\])\s*([^\n])/gi,
+      '$1\n$2'
+    );
+}
+
+function normalizeBbtToken(raw: string): string {
+  return raw
+    .replace(/\$/g, '')
+    .replace(/\\infty/gi, '∞')
+    .replace(/\+\s*inf(?:ty)?\b/gi, '+∞')
+    .replace(/-\s*inf(?:ty)?\b/gi, '-∞')
+    .replace(/\binf(?:ty)?\b/gi, '+∞')
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+/**
+ * Phân tích mô tả bảng biến thiên dạng chữ do AI tự sinh (vd: "x | -inf, -1, 1, +inf y' | - | 0 | + | 0 | - y | -inf↗-2↘+inf↗+2↘-inf")
+ * thành BBTData để render chuẩn 300 DPI.
+ */
+export function parseCustomBbtTableSpec(raw: string): BBTData | null {
+  const s = raw.trim();
+  if (!/(?:y|f)\s*(?:'|′|\^\\prime)/i.test(s) || !/[↗↘↑↓]|\\nearrow|\\searrow|\|/i.test(s)) {
+    return null;
+  }
+
+  const normalized = s
+    .replace(/\\nearrow|\\uparrow|↑/g, '↗')
+    .replace(/\\searrow|\\downarrow|↓/g, '↘')
+    .replace(/\\infty/gi, '∞')
+    .replace(/\r\n/g, '\n');
+
+  const yPrimeMatch = normalized.match(/(?:^|[\s|;])(?:y|f)\s*(?:'|′|\^\\prime)\s*(?:\(x\))?\s*\|/i);
+  const yMatch = normalized.match(/(?:^|[\s|;])(?:y|f\s*\(x\))\s*\|/i);
+  if (!yPrimeMatch || yPrimeMatch.index === undefined || !yMatch || yMatch.index === undefined) {
+    return null;
+  }
+
+  const xPartRaw = normalized
+    .slice(0, yPrimeMatch.index)
+    .replace(/^\s*x\s*\|/i, '')
+    .trim();
+  const ypPartRaw = normalized
+    .slice(yPrimeMatch.index + yPrimeMatch[0].length, yMatch.index)
+    .trim();
+  const yPartRaw = normalized
+    .slice(yMatch.index + yMatch[0].length)
+    .trim();
+
+  const xTokens = xPartRaw
+    .split(/[,|;]+/)
+    .map(normalizeBbtToken)
+    .filter(Boolean);
+  if (xTokens.length < 2) return null;
+
+  const ypTokens = ypPartRaw
+    .split(/[|,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const signs: ('+' | '-')[] = [];
+  const symbolsAtInternal: string[] = [];
+  for (const tok of ypTokens) {
+    if (tok === '+' || tok === '-') {
+      signs.push(tok);
+    } else if (tok === '0' || tok === '||' || tok === '∥' || tok.toLowerCase() === 'kxđ') {
+      symbolsAtInternal.push(tok === '∥' || tok.toLowerCase() === 'kxđ' ? '||' : tok);
+    }
+  }
+
+  const expectedIntervals = xTokens.length - 1;
+  while (signs.length < expectedIntervals) {
+    const prev = signs[signs.length - 1] ?? '+';
+    signs.push(prev === '+' ? '-' : '+');
+  }
+  if (signs.length > expectedIntervals) {
+    signs.length = expectedIntervals;
+  }
+
+  // Tách các giá trị trên dòng y (vd: -inf↗-2↘+inf↗+2↘-inf hoặc -∞ | 1 || 2 | +∞)
+  const yRawItems = yPartRaw
+    .split(/[↗↘|;]+/)
+    .map(normalizeBbtToken)
+    .filter(Boolean);
+
+  const points: BBTPoint[] = xTokens.map((xLabel, idx) => {
+    const isEndpoint = idx === 0 || idx === xTokens.length - 1;
+    const yPrimeSymbol = isEndpoint ? '' : symbolsAtInternal[idx - 1] ?? '0';
+    const yVal = yRawItems[idx] ?? (idx === 0 ? (signs[0] === '+' ? '-∞' : '+∞') : '');
+
+    let yPos: 'top' | 'mid' | 'bottom' = 'mid';
+    if (yVal === '+∞') {
+      yPos = 'top';
+    } else if (yVal === '-∞') {
+      yPos = 'bottom';
+    } else if (idx === 0) {
+      yPos = signs[0] === '+' ? 'bottom' : 'top';
+    } else if (idx === xTokens.length - 1) {
+      yPos = signs[signs.length - 1] === '+' ? 'top' : 'bottom';
+    } else {
+      const leftSign = signs[idx - 1];
+      const rightSign = signs[idx];
+      if (leftSign === '+' && rightSign === '-') yPos = 'top';
+      else if (leftSign === '-' && rightSign === '+') yPos = 'bottom';
+      else yPos = 'mid';
+    }
+
+    const pt: BBTPoint = {
+      xLabel,
+      yPrimeSymbol,
+      yValue: yVal,
+      yPos,
+      isDoubleBar: yPrimeSymbol === '||',
+    };
+    if (pt.isDoubleBar) {
+      const leftSign = signs[idx - 1];
+      const rightSign = signs[idx];
+      pt.leftLimit = leftSign === '+' ? '+∞' : '-∞';
+      pt.rightLimit = rightSign === '+' ? '-∞' : '+∞';
+    }
+    return pt;
+  });
+
+  return {
+    fnDisplay: 'y = f(x)',
+    fnType: 'custom',
+    points,
+    intervals: signs.map((sign) => ({ sign })),
+  };
 }
 
 export function normalizeMathExprForEngine(raw: string): string {
@@ -138,7 +283,8 @@ export async function renderAiVisualAsset(
         fontFamily,
       });
     } else {
-      const bbtData = analyzeFunction(cleanExpr || 'x^3 - 3x + 2');
+      const customBbt = parseCustomBbtTableSpec(exprText);
+      const bbtData = customBbt ?? analyzeFunction(cleanExpr || 'x^3 - 3x + 2');
       renderBBTToCanvas(bbtData, offscreen, 2.4, {
         fontFamily,
         strokeChoice: opts.strokeChoice ?? 'standard',
@@ -240,7 +386,7 @@ function sanitizeBbtSection(section: string): string {
  */
 export function stripRedundantMarkdownBbt(text: string): string {
   if (!text) return text;
-  const normalized = text.replace(/\r\n/g, '\n');
+  const normalized = normalizeInlineVisualTags(text);
   const lines = normalized.split('\n');
   const sections: string[][] = [];
   let current: string[] = [];

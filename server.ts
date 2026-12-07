@@ -321,7 +321,7 @@ async function startServer() {
         typeof maxOutputTokens === 'number' && Number.isFinite(maxOutputTokens)
           ? Math.round(maxOutputTokens)
           : 16384;
-      const resolvedMaxTokens = Math.max(1024, Math.min(16384, requestedTokens));
+      const resolvedMaxTokens = Math.max(1024, Math.min(32768, requestedTokens));
 
       const allErrors: string[] = [];
 

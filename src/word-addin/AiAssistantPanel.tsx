@@ -19,13 +19,16 @@ import {
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
 import {
+  normalizeInlineVisualTags,
   renderAiVisualAsset,
   stripRedundantMarkdownBbt,
 } from '../utils/aiVisualRenderer';
 import {
   extractLessonFromFile,
   ExtractedLessonImage,
+  ExtractedLessonPage,
   resolveAiAutoCrops,
+  selectRelevantLessonText,
 } from '../utils/lessonFileExtractor';
 import MathJaxRenderer from '../components/MathJaxRenderer';
 import {
@@ -127,6 +130,7 @@ export default function AiAssistantPanel({
 
   const [refImageDataUrl, setRefImageDataUrl] = useState<string | null>(null);
   const [refText, setRefText] = useState<string>('');
+  const [refPages, setRefPages] = useState<ExtractedLessonPage[] | undefined>(undefined);
   const [refFileName, setRefFileName] = useState<string>('');
   const [extractedImages, setExtractedImages] = useState<ExtractedLessonImage[]>([]);
   const [isExtractingFile, setIsExtractingFile] = useState<boolean>(false);
@@ -171,7 +175,7 @@ export default function AiAssistantPanel({
     }
 
     let cancelled = false;
-    const lines = resultText.replace(/\r\n/g, '\n').split('\n');
+    const lines = normalizeInlineVisualTags(resultText).split('\n');
     const tags: { kind: 'graph' | 'bbt'; expr: string }[] = [];
 
     for (const line of lines) {
@@ -249,6 +253,7 @@ export default function AiAssistantPanel({
       const dataUrl = typeof reader.result === 'string' ? reader.result : null;
       setRefImageDataUrl(dataUrl);
       setRefText('');
+      setRefPages(undefined);
       setExtractedImages(
         dataUrl
           ? [{ id: 'image_1', tag: '[HÌNH_1]', dataUrl, label: displayName }]
@@ -268,6 +273,7 @@ export default function AiAssistantPanel({
     try {
       const extracted = await extractLessonFromFile(file);
       setRefText(extracted.text);
+      setRefPages(extracted.pages);
       setExtractedImages(extracted.images);
       setRefImageDataUrl(extracted.images[0]?.dataUrl ?? null);
 
@@ -348,7 +354,7 @@ export default function AiAssistantPanel({
   const buildSystemPrompt = (): string => {
     const drawInstruction = autoDrawGraphs
       ? `\n- TỰ ĐỘNG VẼ HÌNH MINH HỌA (QUAN TRỌNG):` +
-        `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), hãy thêm 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)]. Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_ĐỒ_THỊ: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
+        `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC xuống dòng viết 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (phải tách thành 1 dòng độc lập, KHÔNG viết dính trên cùng dòng với lời dẫn hay câu hỏi). Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_BBT: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
         `\n  + KHI ĐÃ DÙNG THẺ [VẼ_BBT: ...] thì TUYỆT ĐỐI KHÔNG tự vẽ thêm bảng biến thiên bằng bảng Markdown (\`| x | y' | y |\`), ký tự mũi tên (\`↗\`, \`↘\`, \`\\nearrow\`, \`\\searrow\`) hay mảng LaTeX (\`\\begin{array}\`) — hệ thống sẽ tự vẽ ảnh bảng biến thiên 300 DPI thay thế ngay tại dòng thẻ [VẼ_BBT: ...].` +
         `\n  + NẾU CÂU HỎI LÀ BÀI TOÁN THỰC TẾ CỔNG / VÒM PARABOL (cổng chào, giàn giáo, khung cửa, xe tải đi qua hầm, cầu parabol...): TUYỆT ĐỐI KHÔNG tự viết \`<svg>\` bằng tay! BẮT BUỘC dùng 1 dòng thẻ riêng ngay dưới đề bài để hệ thống tự tính tọa độ toán học chính xác 100% và vẽ ảnh 300 DPI:\n` +
         `    - Dạng hình chữ nhật nội tiếp (biết bề rộng cổng $AB$ và kích thước giàn giáo/khung cửa $CD, h$, hỏi chiều cao cổng hoặc chiều cao khung): \`[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]\` (hoặc nếu cho chiều cao cổng $H=4.5$ và bề rộng $CD=3$, hỏi chiều cao khung thì ghi \`height=4.5 | innerWidth=3 | innerHeight=?\`).\n` +
@@ -461,7 +467,7 @@ export default function AiAssistantPanel({
         : `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
-      '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, loại hàm số, nội dung cần hỏi, mức độ Biết / Hiểu / Vận dụng), không tự ý đổi sang dạng câu hỏi khác:',
+      '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, phân bổ ĐẦY ĐỦ tất cả các chương/chủ đề được yêu cầu như Chương I và Chương II, loại hàm số, nội dung cần hỏi, mức độ Biết / Hiểu / Vận dụng), không được bỏ sót chương/chủ đề nào:',
       '  + Mức độ Biết: nhận biết công thức, đọc trực tiếp từ đồ thị/bảng biến thiên, áp dụng công thức cơ bản 1 bước.',
       '  + Mức độ Hiểu: thông hiểu tính chất, biến đổi trung bình 2-3 bước, liên hệ giữa đồ thị/BBT và tham số đơn giản.',
       '  + Mức độ Vận dụng: bài toán tổng hợp, chứa tham số hoặc gắn thực tế, cần phân tích và kết hợp nhiều kiến thức.',
@@ -471,7 +477,10 @@ export default function AiAssistantPanel({
       formatInstruction,
       solutionInstruction,
       drawInstruction,
-      refText ? `\nNội dung tệp tham khảo:\n${refText}` : '',
+      (() => {
+        const effectiveRef = selectRelevantLessonText(refPages, refText, prompt);
+        return effectiveRef ? `\nNội dung tệp tham khảo:\n${effectiveRef}` : '';
+      })(),
       prompt.trim() ? `\nCâu hỏi gốc / Yêu cầu của giáo viên:\n${prompt.trim()}` : '',
     ]
       .filter(Boolean)
@@ -488,12 +497,14 @@ export default function AiAssistantPanel({
     }
 
     const parts: any[] = [{ text: fullPrompt }];
-    const imagesForAi =
-      extractedImages.length > 0
-        ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
-        : refImageDataUrl
-        ? [refImageDataUrl]
-        : [];
+    const skipPdfCoverImages = taskGroup === 'full_exam' && refText.trim().length > 500;
+    const imagesForAi = skipPdfCoverImages
+      ? []
+      : extractedImages.length > 0
+      ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
+      : refImageDataUrl
+      ? [refImageDataUrl]
+      : [];
     for (const imgUrl of imagesForAi) {
       const match = imgUrl.match(/^data:([^;]+);base64,/);
       const mimeType = match ? match[1] : 'image/jpeg';
@@ -516,8 +527,8 @@ export default function AiAssistantPanel({
       new Set([cachedModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))
     );
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
-    const maxOutputTokens = isHeavyTask ? 8192 : 4096;
-    const perReqTimeoutMs = isHeavyTask ? 90000 : 45000;
+    const maxOutputTokens = isHeavyTask ? 16384 : 4096;
+    const perReqTimeoutMs = isHeavyTask ? 150000 : 45000;
     const deadModels = new Set<string>();
     const deadKeys = new Set<string>();
     let lastErr = '';
@@ -641,7 +652,8 @@ export default function AiAssistantPanel({
     const fullPrompt = buildSystemPrompt();
 
     const applyAiResult = async (rawAiText: string) => {
-      const cleanedText = autoDrawGraphs ? stripRedundantMarkdownBbt(rawAiText) : rawAiText;
+      const normalizedTags = normalizeInlineVisualTags(rawAiText);
+      const cleanedText = autoDrawGraphs ? stripRedundantMarkdownBbt(normalizedTags) : normalizedTags;
       const resolved = await resolveAiAutoCrops(cleanedText, extractedImages);
       setResultText(resolved.processedText);
       setExtractedImages(resolved.finalImages);
@@ -678,15 +690,17 @@ export default function AiAssistantPanel({
     }
 
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
-    const timeoutMs = isHeavyTask ? 120000 : 60000;
+    const timeoutMs = isHeavyTask ? 180000 : 60000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const imagesForServer =
-      extractedImages.length > 0
-        ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
-        : refImageDataUrl
-        ? [refImageDataUrl]
-        : [];
+    const skipPdfCoverImages = taskGroup === 'full_exam' && refText.trim().length > 500;
+    const imagesForServer = skipPdfCoverImages
+      ? []
+      : extractedImages.length > 0
+      ? extractedImages.slice(0, 3).map((img) => img.dataUrl)
+      : refImageDataUrl
+      ? [refImageDataUrl]
+      : [];
 
     try {
       const res = await fetch('/api/gemini', {
@@ -700,7 +714,7 @@ export default function AiAssistantPanel({
           imageBase64: imagesForServer[0] || undefined,
           imagesBase64: imagesForServer.length > 0 ? imagesForServer : undefined,
           temperature: 0.3,
-          maxOutputTokens: isHeavyTask ? 8192 : 4096,
+          maxOutputTokens: isHeavyTask ? 16384 : 4096,
         }),
       });
 
@@ -1097,6 +1111,7 @@ export default function AiAssistantPanel({
                   setRefFileName('');
                   setRefImageDataUrl(null);
                   setRefText('');
+                  setRefPages(undefined);
                   setExtractedImages([]);
                 }}
                 className="p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-rose-600 shrink-0"
@@ -1338,8 +1353,7 @@ export default function AiAssistantPanel({
                 previewImageMap[img.id] = img.dataUrl;
               });
               let figIdx = 0;
-              const previewText = resultText
-                .replace(/\r\n/g, '\n')
+              const previewText = normalizeInlineVisualTags(resultText)
                 .split('\n')
                 .map((line) => {
                   if (
