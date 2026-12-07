@@ -21,8 +21,16 @@ export interface VisualRenderOptions {
  */
 export function normalizeInlineVisualTags(text: string): string {
   if (!text) return text;
-  const normalized = text.replace(/\r\n/g, '\n');
-  return normalized
+  // 1. Gộp các thẻ [VẼ_BBT: ...], [VẼ_ĐỒ_THỊ: ...], [VẼ_CỔNG_PARABOL: ...] nếu AI lỡ xuống dòng bên trong thẻ
+  const collapsed = text
+    .replace(/\r\n/g, '\n')
+    .replace(
+      /(\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT|VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:[\s\S]*?\])/gi,
+      (match) => match.replace(/\s*\n+\s*/g, ' ; ')
+    );
+
+  // 2. Tách các thẻ bị viết inline (cùng dòng với chữ) ra thành 1 dòng riêng biệt
+  return collapsed
     .replace(
       /([^\n])\s*(\[(?:VẼ_ĐỒ_THỊ|VE_DO_THI|GRAPH|VẼ_BBT|VE_BBT|BBT|VẼ_CỔNG_PARABOL|VE_CONG_PARABOL|VẼ_PARABOL_THỰC_TẾ|VE_PARABOL_THUC_TE|PARABOLIC_ARCH)\s*:[^\]]+\])/gi,
       '$1\n$2'
@@ -108,26 +116,31 @@ export function parseCustomBbtTableSpec(raw: string): BBTData | null {
     signs.length = expectedIntervals;
   }
 
-  // Tách các giá trị trên dòng y (vd: -inf↗-2↘+inf↗+2↘-inf hoặc -∞ | 1 || 2 | +∞)
+  // Tách các giá trị trên dòng y (vd: +inf↘-5↗0↘-5↗+inf hoặc +∞, -5, 0, -5, +∞)
   const yRawItems = yPartRaw
-    .split(/[↗↘|;]+/)
+    .replace(/[↗↘↑↓]/g, '|')
+    .split(/[,|;]+/)
     .map(normalizeBbtToken)
     .filter(Boolean);
 
   const points: BBTPoint[] = xTokens.map((xLabel, idx) => {
     const isEndpoint = idx === 0 || idx === xTokens.length - 1;
     const yPrimeSymbol = isEndpoint ? '' : symbolsAtInternal[idx - 1] ?? '0';
-    const yVal = yRawItems[idx] ?? (idx === 0 ? (signs[0] === '+' ? '-∞' : '+∞') : '');
+    let yVal = yRawItems[idx] ?? '';
 
+    // Luôn xác định yPos theo đúng dấu của y' (không bao giờ để mũi tên đi ngang hay ngược chiều)
     let yPos: 'top' | 'mid' | 'bottom' = 'mid';
-    if (yVal === '+∞') {
-      yPos = 'top';
-    } else if (yVal === '-∞') {
-      yPos = 'bottom';
-    } else if (idx === 0) {
+    if (idx === 0) {
       yPos = signs[0] === '+' ? 'bottom' : 'top';
+      if (!yVal || yVal === '+∞' || yVal === '-∞') {
+        yVal = signs[0] === '+' ? '-∞' : '+∞';
+      }
     } else if (idx === xTokens.length - 1) {
-      yPos = signs[signs.length - 1] === '+' ? 'top' : 'bottom';
+      const lastSign = signs[signs.length - 1];
+      yPos = lastSign === '+' ? 'top' : 'bottom';
+      if (!yVal || yVal === '+∞' || yVal === '-∞') {
+        yVal = lastSign === '+' ? '+∞' : '-∞';
+      }
     } else {
       const leftSign = signs[idx - 1];
       const rightSign = signs[idx];

@@ -27,6 +27,7 @@ import {
   extractLessonFromFile,
   ExtractedLessonImage,
   ExtractedLessonPage,
+  extractRequestedChapters,
   resolveAiAutoCrops,
   selectRelevantLessonText,
 } from '../utils/lessonFileExtractor';
@@ -354,7 +355,8 @@ export default function AiAssistantPanel({
   const buildSystemPrompt = (): string => {
     const drawInstruction = autoDrawGraphs
       ? `\n- TỰ ĐỘNG VẼ HÌNH MINH HỌA (QUAN TRỌNG):` +
-        `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC xuống dòng viết 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (phải tách thành 1 dòng độc lập, KHÔNG viết dính trên cùng dòng với lời dẫn hay câu hỏi). Biểu thức bên trong thẻ BẮT BUỘC viết dạng đại số thuần túy (KHÔNG dùng \\frac hay LaTeX, dùng dấu / và ngoặc đơn rõ ràng, ví dụ: [VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)] hoặc [VẼ_BBT: x^3 - 3x + 2]), và PHẢI trùng khớp chính xác 100% với hàm số của đề bài / đáp án đúng.` +
+        `\n  + Nếu câu hỏi có đồ thị hàm số hoặc bảng biến thiên của một hàm số, BẮT BUỘC xuống dòng viết 1 dòng riêng ngay dưới phần dẫn của câu với cú pháp chính xác: [VẼ_ĐỒ_THỊ: biểu_thức_f(x)] hoặc [VẼ_BBT: biểu_thức_f(x)] (phải là 1 dòng độc lập, KHÔNG viết dính trên cùng dòng với lời dẫn hay câu hỏi, và TUYỆT ĐỐI KHÔNG xuống dòng bên trong cặp ngoặc [...]).` +
+        `\n  + QUY TẮC TOÁN HỌC BẮT BUỘC CHO [VẼ_BBT: ...]: LUÔN ưu tiên đặt biểu thức hàm số cụ thể vào thẻ (vd: [VẼ_BBT: x^3 - 3x + 2], [VẼ_BBT: x^4 - 2x^2 + 3], [VẼ_BBT: (x-1)/(x+1)], [VẼ_BBT: (x^2-2x+2)/(x-1)]) để phần mềm tự tính đạo hàm, nghiệm, cực trị và vẽ bảng biến thiên chính xác tuyệt đối 100%. CHỈ khi câu hỏi dùng hàm ẩn y = f(x) không có công thức mới viết dạng 1 dòng: [VẼ_BBT: x | -inf, x1, x2, +inf | y' | ... | y | ...], và BẮT BUỘC kiểm tra toán học nghiêm ngặt: dấu '-' phải đi từ giá trị lớn xuống giá trị nhỏ (+inf ↘ y_CT), dấu '+' phải đi từ giá trị nhỏ lên giá trị lớn (-inf ↗ y_CĐ), tuyệt đối không để y_CĐ < y_CT hay sai dấu ±inf.` +
         `\n  + KHI ĐÃ DÙNG THẺ [VẼ_BBT: ...] thì TUYỆT ĐỐI KHÔNG tự vẽ thêm bảng biến thiên bằng bảng Markdown (\`| x | y' | y |\`), ký tự mũi tên (\`↗\`, \`↘\`, \`\\nearrow\`, \`\\searrow\`) hay mảng LaTeX (\`\\begin{array}\`) — hệ thống sẽ tự vẽ ảnh bảng biến thiên 300 DPI thay thế ngay tại dòng thẻ [VẼ_BBT: ...].` +
         `\n  + NẾU CÂU HỎI LÀ BÀI TOÁN THỰC TẾ CỔNG / VÒM PARABOL (cổng chào, giàn giáo, khung cửa, xe tải đi qua hầm, cầu parabol...): TUYỆT ĐỐI KHÔNG tự viết \`<svg>\` bằng tay! BẮT BUỘC dùng 1 dòng thẻ riêng ngay dưới đề bài để hệ thống tự tính tọa độ toán học chính xác 100% và vẽ ảnh 300 DPI:\n` +
         `    - Dạng hình chữ nhật nội tiếp (biết bề rộng cổng $AB$ và kích thước giàn giáo/khung cửa $CD, h$, hỏi chiều cao cổng hoặc chiều cao khung): \`[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]\` (hoặc nếu cho chiều cao cổng $H=4.5$ và bề rộng $CD=3$, hỏi chiều cao khung thì ghi \`height=4.5 | innerWidth=3 | innerHeight=?\`).\n` +
@@ -458,10 +460,43 @@ export default function AiAssistantPanel({
         ? `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và thiết kế phiếu học tập.`
         : `Bạn là Chuyên gia Giáo dục bộ môn ${subject} THPT, Chuyên gia giảng dạy theo phương pháp mới, am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và cấu trúc đề thi mới của Bộ GD&ĐT; đồng thời đọc hiểu chính xác mọi công thức, đồ thị, hình vẽ từ ảnh chụp hoặc văn bản.`;
 
+    const requestedChapters = extractRequestedChapters(prompt);
+    const chapterDistributionRule =
+      taskGroup === 'full_exam' && requestedChapters.length >= 2
+        ? (() => {
+            const chCount = requestedChapters.length;
+            const p1Per = Math.floor(12 / chCount);
+            const p2Per = Math.floor(4 / chCount);
+            const p3Per = Math.floor(6 / chCount);
+            const p1Ranges = requestedChapters.map((ch, idx) => {
+              const start = idx * p1Per + 1;
+              const end = idx === chCount - 1 ? 12 : (idx + 1) * p1Per;
+              return `Câu ${start}–${end}: Chương ${ch}`;
+            });
+            const p2Ranges = requestedChapters.map((ch, idx) => {
+              const start = idx * p2Per + 1;
+              const end = idx === chCount - 1 ? 4 : (idx + 1) * p2Per;
+              return `Câu ${start}–${end}: Chương ${ch}`;
+            });
+            const p3Ranges = requestedChapters.map((ch, idx) => {
+              const start = idx * p3Per + 1;
+              const end = idx === chCount - 1 ? 6 : (idx + 1) * p3Per;
+              return `Câu ${start}–${end}: Chương ${ch}`;
+            });
+            return (
+              `\n- PHÂN BỔ CÂU HỎI BẮT BUỘC THEO ĐÚNG TỪNG CHƯƠNG (VI PHẠM LÀ SAI):\n` +
+              `  + PHẦN I (12 câu): ${p1Ranges.join('; ')}.\n` +
+              `  + PHẦN II (4 câu): ${p2Ranges.join('; ')}.\n` +
+              `  + PHẦN III (6 câu): ${p3Ranges.join('; ')}.`
+            );
+          })()
+        : '';
+
     return [
       roleHeader,
       taskInstruction,
       'Quy tắc trình bày:',
+      '- KHÔNG viết lời chào hay câu mở đầu thừa (như "Tuyệt vời!", "Dưới đây là..."), xuất thẳng nội dung đề thi bắt đầu từ tiêu đề / PHẦN I.',
       hideSubjectGrade
         ? '- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa theo Chương trình GDPT 2018 phù hợp với nội dung bài học / yêu cầu.'
         : `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
@@ -475,13 +510,16 @@ export default function AiAssistantPanel({
       '  + Nếu yêu cầu "hỏi phương trình hàm số" / "tìm hàm số" / "nhận dạng đồ thị": Đề bài PHẢI hỏi xác định công thức hàm số từ đồ thị (ví dụ: "Đường cong trong hình bên là đồ thị của hàm số nào dưới đây?"), KHÔNG ghi sẵn công thức tổng quát kiểu $y = \\frac{ax+b}{cx+d}$ rồi hỏi "Mệnh đề nào dưới đây đúng?". Các phương án A, B, C, D phải là 4 phương trình hàm số cụ thể cùng dạng, trong đó đúng 1 đáp án trùng khớp chính xác với biểu thức trong thẻ [VẼ_ĐỒ_THỊ: ...].',
       '- Đảm bảo đáp số chính xác 100%.',
       formatInstruction,
+      chapterDistributionRule,
       solutionInstruction,
       drawInstruction,
       (() => {
         const effectiveRef = selectRelevantLessonText(refPages, refText, prompt);
         return effectiveRef ? `\nNội dung tệp tham khảo:\n${effectiveRef}` : '';
       })(),
-      prompt.trim() ? `\nCâu hỏi gốc / Yêu cầu của giáo viên:\n${prompt.trim()}` : '',
+      prompt.trim()
+        ? `\nCâu hỏi gốc / Yêu cầu BẮT BUỘC của giáo viên (PHẢI TUÂN THỦ TUYỆT ĐỐI 100%, phân bổ đều câu hỏi qua TẤT CẢ các chương/chủ đề đã nêu, không được bỏ sót chương nào và phải hoàn thành đầy đủ đến câu cuối cùng):\n${prompt.trim()}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');

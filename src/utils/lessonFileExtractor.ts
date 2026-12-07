@@ -41,9 +41,9 @@ function romanToInt(roman: string): number | null {
   return total;
 }
 
-function extractRequestedChapters(prompt: string): number[] {
+export function extractRequestedChapters(prompt: string): number[] {
   const chapters = new Set<number>();
-  // Khớp "chương I và II", "chương 1, 2", "chương I, II, III"
+  // 1. Khớp "chương I và II", "chương 1, 2", "chương I"
   const multiRe = /chương\s+([ivx\d]+(?:\s*(?:,|và|&|-|đến|tới)\s*[ivx\d]+)*)/gi;
   let m: RegExpExecArray | null;
   while ((m = multiRe.exec(prompt)) !== null) {
@@ -53,7 +53,45 @@ function extractRequestedChapters(prompt: string): number[] {
       if (n && n >= 1 && n <= 20) chapters.add(n);
     }
   }
+  // 2. Nếu trong câu có nhắc tới "chương", bắt thêm các số La Mã đứng sau từ nối ("và II", ", III"...)
+  //    vd: "chương I Khảo sát sự biến thiên và II Vecto trong không gian"
+  if (/chương/i.test(prompt)) {
+    const afterJoinRe = /(?:và|,|&|-|đến|tới)\s+(I{1,3}|IV|VI{0,3}|IX|X)\b/g;
+    let jm: RegExpExecArray | null;
+    while ((jm = afterJoinRe.exec(prompt)) !== null) {
+      const n = romanToInt(jm[1]);
+      if (n && n >= 1 && n <= 20) chapters.add(n);
+    }
+    const afterJoinNumRe = /(?:và|,|&|-|đến|tới)\s+(\d+)\b/gi;
+    while ((jm = afterJoinNumRe.exec(prompt)) !== null) {
+      const n = Number(jm[1]);
+      if (n >= 1 && n <= 20) chapters.add(n);
+    }
+  }
   return Array.from(chapters).sort((a, b) => a - b);
+}
+
+function samplePagesWithinBudget(pages: ExtractedLessonPage[], budget: number): string[] {
+  const fullLen = pages.reduce((s, p) => s + p.text.length + 15, 0);
+  if (fullLen <= budget) {
+    return pages.map((p) => `[Trang ${p.page}]\n${p.text}`);
+  }
+  const result: string[] = [];
+  let used = 0;
+  const avgLen = Math.max(400, fullLen / Math.max(1, pages.length));
+  const targetPages = Math.max(4, Math.floor(budget / avgLen));
+  const step = Math.max(1, pages.length / targetPages);
+  const seen = new Set<number>();
+  for (let idx = 0; idx < pages.length && used < budget; idx += step) {
+    const pIdx = Math.min(pages.length - 1, Math.floor(idx));
+    if (seen.has(pIdx)) continue;
+    seen.add(pIdx);
+    const chunk = `[Trang ${pages[pIdx].page}]\n${pages[pIdx].text}`;
+    if (used + chunk.length + 2 > budget && result.length > 0) break;
+    result.push(chunk);
+    used += chunk.length + 2;
+  }
+  return result;
 }
 
 function buildRepresentativePdfText(pages: ExtractedLessonPage[], maxChars: number): string {
@@ -62,7 +100,6 @@ function buildRepresentativePdfText(pages: ExtractedLessonPage[], maxChars: numb
 
   const selected: string[] = [];
   let used = 0;
-  // Giữ 4 trang đầu (bìa, mục lục)
   const headCount = Math.min(4, pages.length);
   for (let i = 0; i < headCount; i++) {
     const chunk = `[Trang ${pages[i].page}]\n${pages[i].text}`;
@@ -70,23 +107,9 @@ function buildRepresentativePdfText(pages: ExtractedLessonPage[], maxChars: numb
     used += chunk.length + 2;
   }
 
-  // Phân bổ đều ngân sách còn lại cho phần thân từ trang 5 đến hết sách
   const restPages = pages.slice(headCount);
   if (restPages.length > 0 && used < maxChars) {
-    const budget = maxChars - used;
-    const avgLen = Math.max(400, restPages.reduce((s, p) => s + p.text.length + 15, 0) / restPages.length);
-    const targetPages = Math.max(8, Math.floor(budget / avgLen));
-    const step = Math.max(1, restPages.length / targetPages);
-    const seen = new Set<number>();
-    for (let idx = 0; idx < restPages.length && used < maxChars; idx += step) {
-      const pIdx = Math.min(restPages.length - 1, Math.floor(idx));
-      if (seen.has(pIdx)) continue;
-      seen.add(pIdx);
-      const chunk = `[Trang ${restPages[pIdx].page}]\n${restPages[pIdx].text}`;
-      if (used + chunk.length + 2 > maxChars) break;
-      selected.push(chunk);
-      used += chunk.length + 2;
-    }
+    selected.push(...samplePagesWithinBudget(restPages, maxChars - used));
   }
   return selected.join('\n\n');
 }
@@ -123,7 +146,6 @@ export function selectRelevantLessonText(
       const num = /^\d+$/.test(m[1]) ? Number(m[1]) : romanToInt(m[1]);
       if (num && num >= 1 && num <= 20) distinctInPage.add(num);
     }
-    // Trang mục lục thường liệt kê >= 2 chương hoặc có chữ "MỤC LỤC"
     if (isTocPage || distinctInPage.size >= 2) continue;
     if (distinctInPage.size === 1) {
       const num = Array.from(distinctInPage)[0];
@@ -133,33 +155,76 @@ export function selectRelevantLessonText(
     }
   }
 
-  const chosenIndices = new Set<number>();
-  // Luôn kèm tối đa 4 trang đầu (Mục lục)
-  const tocHead = Math.min(4, pages.length);
-  for (let i = 0; i < tocHead; i++) chosenIndices.add(i);
-
+  const missingAnyRequested = requestedChapters.some((c) => !chapterStarts.has(c));
   const sortedChapterEntries = Array.from(chapterStarts.entries()).sort((a, b) => a[1] - b[1]);
+  const tocHead = Math.min(4, pages.length);
+  const outChunks: string[] = [];
+  let tocUsed = 0;
+  for (let i = 0; i < tocHead; i++) {
+    const chunk = `[Trang ${pages[i].page}]\n${pages[i].text}`;
+    outChunks.push(chunk);
+    tocUsed += chunk.length + 2;
+  }
+
+  const perChapterBudget = Math.max(
+    4000,
+    Math.floor((maxChars - tocUsed) / requestedChapters.length)
+  );
+
+  if (missingAnyRequested) {
+    // Fallback thông minh: trích xuất từ khóa trong prompt (vd: vecto, tọa độ, không gian, khảo sát...)
+    // hoặc chia đều các phân đoạn trang tương ứng với vị trí chương trong sách
+    const kwTokens = userPrompt
+      .toLowerCase()
+      .replace(/chương|bài|tạo|đề|lấy|nội|dung|và|có|theo|file|tải|lên|của|trong|về/g, ' ')
+      .split(/\s+/)
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 3);
+
+    const bodyPages = pages.slice(tocHead);
+    const totalChaptersEst = Math.max(3, requestedChapters[requestedChapters.length - 1] + 1);
+    const segSize = Math.max(1, Math.floor(bodyPages.length / totalChaptersEst));
+
+    for (const chNum of requestedChapters) {
+      const startIdx = chapterStarts.get(chNum);
+      if (startIdx !== undefined) {
+        const nextEntry = sortedChapterEntries.find(([, idx]) => idx > startIdx);
+        const endIdx = nextEntry ? nextEntry[1] : pages.length;
+        outChunks.push(`\n=== NỘI DUNG CHƯƠNG ${chNum} ===`);
+        outChunks.push(...samplePagesWithinBudget(pages.slice(startIdx, endIdx), perChapterBudget));
+      } else {
+        // Ước lượng vùng trang của chương + ưu tiên các trang khớp từ khóa chủ đề
+        const estStart = Math.min(bodyPages.length - 1, Math.max(0, (chNum - 1) * segSize));
+        const estEnd = Math.min(bodyPages.length, chNum * segSize + Math.floor(segSize * 0.3));
+        const slicePages = bodyPages.slice(estStart, estEnd);
+        const kwMatched = kwTokens.length > 0
+          ? bodyPages.filter((p) => {
+              const lower = p.text.toLowerCase();
+              return kwTokens.some((kw) => lower.includes(kw));
+            })
+          : [];
+        const combined = Array.from(new Set([...slicePages, ...kwMatched])).sort(
+          (a, b) => a.page - b.page
+        );
+        outChunks.push(`\n=== NỘI DUNG CHƯƠNG ${chNum} ===`);
+        outChunks.push(
+          ...samplePagesWithinBudget(combined.length > 0 ? combined : slicePages, perChapterBudget)
+        );
+      }
+    }
+    return outChunks.join('\n\n');
+  }
+
   for (const chNum of requestedChapters) {
-    const startIdx = chapterStarts.get(chNum);
-    if (startIdx === undefined) continue;
+    const startIdx = chapterStarts.get(chNum)!;
     const nextEntry = sortedChapterEntries.find(([, idx]) => idx > startIdx);
     const endIdx = nextEntry ? nextEntry[1] : pages.length;
-    for (let i = startIdx; i < endIdx; i++) {
-      chosenIndices.add(i);
-    }
+    const chPages = pages.slice(startIdx, endIdx);
+    outChunks.push(`\n=== NỘI DUNG CHƯƠNG ${chNum} ===`);
+    outChunks.push(...samplePagesWithinBudget(chPages, perChapterBudget));
   }
 
-  // Nếu không tìm thấy đủ tất cả các chương được yêu cầu (ví dụ tiêu đề chương là ảnh scan),
-  // fallback sang lấy mẫu trải đều toàn bộ sách để đảm bảo không bỏ sót Chương II/III.
-  const missingAnyRequested = requestedChapters.some((c) => !chapterStarts.has(c));
-  if (chosenIndices.size <= tocHead || missingAnyRequested) {
-    return buildRepresentativePdfText(pages, maxChars);
-  }
-
-  const chosenPages = Array.from(chosenIndices)
-    .sort((a, b) => a - b)
-    .map((idx) => pages[idx]);
-  return buildRepresentativePdfText(chosenPages, maxChars);
+  return outChunks.join('\n\n');
 }
 
 /**
