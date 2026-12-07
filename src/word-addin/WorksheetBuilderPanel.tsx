@@ -298,10 +298,18 @@ export default function WorksheetBuilderPanel({
       ? 'Bạn là Chuyên gia Giáo dục tùy theo bộ môn và khối lớp trong tài liệu đính kèm, Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 và Chuyên gia Thiết kế Phiếu học tập.'
       : `Bạn là Chuyên gia Giáo dục tùy theo từng bộ môn (hiện tại: ${subject} THPT), Chuyên gia giảng dạy theo phương pháp mới (dạy học tích cực, phát triển phẩm chất và năng lực học sinh), am hiểu sâu sắc Chương trình GDPT 2018 (bộ sách Kết nối tri thức với cuộc sống - Lớp ${grade}) và Chuyên gia Thiết kế Phiếu học tập.`;
 
+    const hasUploadedLesson = Boolean(
+      lessonText.trim() || lessonImages.length > 0
+    );
+    const wsGroundingRule = hasUploadedLesson
+      ? '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (CÓ TỆP TẢI LÊN): Tuyệt đối dựa hoàn toàn vào kiến thức, định nghĩa, công thức và ví dụ trong tệp bài học đã tải lên; TUYỆT ĐỐI KHÔNG tự ý sáng tác kiến thức ngoài tệp.'
+      : '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (KHÔNG CÓ TỆP TẢI LÊN): Tuyệt đối bám sát nội dung, thuật ngữ và chuẩn kiến thức của bộ sách giáo khoa "Kết nối tri thức với cuộc sống" (Chương trình GDPT 2018).';
+
     return [
       roleLine,
       'Nhiệm vụ: Dựa vào nội dung bài học / sách giáo khoa đính kèm bên dưới, hãy thiết kế một PHIẾU HỌC TẬP hoàn chỉnh, khoa học và dễ hiểu dành cho HỌC SINH TỪ TRUNG BÌNH YẾU TRỞ LÊN đều có thể tự đọc, làm theo và hoàn thành được.',
       'Yêu cầu thiết kế BẮT BUỘC:',
+      wsGroundingRule,
       '- Ngôn ngữ gần gũi, trình bày mạch lạc, chia nhỏ các bước tư duy để học sinh trung bình yếu không bị ngợp.',
       includeFillBlanks
         ? '- Có xen kẽ các chỗ trống điền khuyết (`...`) ở những ý chốt hoặc bước tính toán đơn giản để học sinh tự tay điền vào phiếu.'

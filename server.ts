@@ -200,13 +200,19 @@ async function startServer() {
     modelName: string,
     temperature: number,
     maxOutputTokens: number,
-    topP?: number
+    topP?: number,
+    responseMimeType?: string,
+    responseSchema?: any
   ): Record<string, any>[] {
     const baseCfg: Record<string, any> = {
       temperature,
       maxOutputTokens,
     };
     if (typeof topP === "number") baseCfg.topP = topP;
+    if (responseMimeType) {
+      baseCfg.responseMimeType = responseMimeType;
+      if (responseSchema) baseCfg.responseSchema = responseSchema;
+    }
     if (/(?:2\.5|3\.)/i.test(modelName)) {
       return [
         { ...baseCfg, thinkingConfig: { thinkingBudget: 0 } },
@@ -276,6 +282,8 @@ async function startServer() {
         topP,
         maxOutputTokens,
         stream,
+        responseMimeType,
+        responseSchema,
       } = req.body;
 
       const rawImages: string[] = [];
@@ -330,7 +338,7 @@ async function startServer() {
 
         const tryStreamPool = async (currentKey: string, pool: string[]): Promise<'DONE' | 'INVALID_KEY' | 'FAILED'> => {
           for (const modelName of pool) {
-            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP);
+            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP, responseMimeType, responseSchema);
             for (const cfg of configs) {
               try {
                 const client = getGeminiClient(currentKey, modelName);
@@ -439,7 +447,7 @@ async function startServer() {
 
         const tryPool = async (pool: string[]) => {
           for (const modelName of pool) {
-            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP);
+            const configs = buildServerGeminiConfigs(modelName, resolvedTemp, resolvedMaxTokens, topP, responseMimeType, responseSchema);
             for (const cfg of configs) {
               try {
                 const client = getGeminiClient(currentKey, modelName);

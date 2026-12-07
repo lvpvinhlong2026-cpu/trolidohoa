@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Eye,
   Code2,
+  AlertTriangle,
 } from 'lucide-react';
 import { convertLatexToUnicode } from '../utils/examTools';
 import {
@@ -31,7 +32,13 @@ import {
   resolveAiAutoCrops,
   selectRelevantLessonText,
 } from '../utils/lessonFileExtractor';
-import MathJaxRenderer from '../components/MathJaxRenderer';
+import MathRenderer from '../components/MathRenderer';
+import {
+  AI_EXAM_RESPONSE_JSON_SCHEMA,
+  AI_EXAM_STRICT_VERIFICATION_PROMPT,
+  AiExamQuestionItem,
+  parseAndVerifyAiExamResponse,
+} from '../utils/aiExamSchema';
 import {
   DEFAULT_GEMINI_MODELS,
   discoverDirectModels,
@@ -150,6 +157,8 @@ export default function AiAssistantPanel({
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
+  const [uncertainItems, setUncertainItems] = useState<AiExamQuestionItem[]>([]);
+  const [showUncertainQueue, setShowUncertainQueue] = useState<boolean>(false);
   const [renderedFigures, setRenderedFigures] = useState<RenderedFigure[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorIsQuota, setErrorIsQuota] = useState<boolean>(false);
@@ -492,14 +501,21 @@ export default function AiAssistantPanel({
           })()
         : '';
 
+    const hasUploadedReference = Boolean(
+      refText.trim() || refImageDataUrl || extractedImages.length > 0
+    );
+    const groundingRule = hasUploadedReference
+      ? '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (CÓ TỆP TẢI LÊN): AI PHẢI TUYỆT ĐỐI DỰA HOÀN TOÀN VÀO KIẾN THỨC, ĐỊNH NGHĨA, CÔNG THỨC, KÝ HIỆU VÀ BÀI TẬP TRONG TỆP TÀI LIỆU ĐÃ TẢI LÊN. TUYỆT ĐỐI KHÔNG TỰ Ý SÁNG TÁC NỘI DUNG NGOÀI PHẠM VI TÀI LIỆU TẢI LÊN (chỉ được phép biến đổi số liệu/tình huống tương đương đúng chuẩn dạng bài trong tệp nếu tạo câu hỏi tương tự/đề thi). Nếu yêu cầu vượt ra ngoài nội dung có trong tệp tải lên hoặc thiếu dữ liệu, đánh dấu câu đó verification_status: "uncertain".'
+      : hideSubjectGrade
+      ? '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (KHÔNG CÓ TỆP TẢI LÊN): Khi không có tệp tải lên, AI tự tạo nội dung nhưng PHẢI TUYỆT ĐỐI BÁM SÁT CHÍNH XÁC nội dung, thuật ngữ, ký hiệu, cấu trúc và chuẩn kiến thức của bộ sách giáo khoa "Kết nối tri thức với cuộc sống" (Chương trình GDPT 2018), không đưa kiến thức ngoài chương trình.'
+      : `- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (KHÔNG CÓ TỆP TẢI LÊN): Khi không có tệp tải lên, AI tự tạo nội dung nhưng PHẢI TUYỆT ĐỐI BÁM SÁT CHÍNH XÁC nội dung, thuật ngữ, ký hiệu và chuẩn kiến thức của sách giáo khoa ${subject} ${grade} - bộ sách "Kết nối tri thức với cuộc sống" (Chương trình GDPT 2018), không đưa kiến thức ngoài chương trình.`;
+
     return [
       roleHeader,
       taskInstruction,
       'Quy tắc trình bày:',
       '- KHÔNG viết lời chào hay câu mở đầu thừa (như "Tuyệt vời!", "Dưới đây là..."), xuất thẳng nội dung đề thi bắt đầu từ tiêu đề / PHẦN I.',
-      hideSubjectGrade
-        ? '- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa theo Chương trình GDPT 2018 phù hợp với nội dung bài học / yêu cầu.'
-        : `- Bám sát chương trình, kiến thức và thuật ngữ chuẩn của sách giáo khoa ${subject} ${grade} - Kết nối tri thức với cuộc sống (GDPT 2018).`,
+      groundingRule,
       '- Đánh số câu rõ ràng: "Câu 1.", "Câu 2.", ...',
       '- Mọi công thức toán học đặt trong cặp $...$ theo chuẩn LaTeX (ví dụ $\\frac{x^2-1}{x-1}$, $\\sqrt{x+1}$, $\\int_0^1 f(x)\\,dx$).',
       '- TUÂN THỦ TUYỆT ĐỐI 100% mọi chi tiết trong yêu cầu của giáo viên (số lượng câu, phân bổ ĐẦY ĐỦ tất cả các chương/chủ đề được yêu cầu như Chương I và Chương II, loại hàm số, nội dung cần hỏi, mức độ Biết / Hiểu / Vận dụng), không được bỏ sót chương/chủ đề nào:',
@@ -513,6 +529,7 @@ export default function AiAssistantPanel({
       chapterDistributionRule,
       solutionInstruction,
       drawInstruction,
+      AI_EXAM_STRICT_VERIFICATION_PROMPT,
       (() => {
         const effectiveRef = selectRelevantLessonText(refPages, refText, prompt);
         return effectiveRef ? `\nNội dung tệp tham khảo:\n${effectiveRef}` : '';
@@ -580,11 +597,23 @@ export default function AiAssistantPanel({
               {
                 temperature: 0.3,
                 maxOutputTokens,
+                responseMimeType: 'application/json',
+                responseSchema: AI_EXAM_RESPONSE_JSON_SCHEMA,
                 thinkingConfig: { thinkingBudget: 0 },
               },
+              {
+                temperature: 0.3,
+                maxOutputTokens,
+                responseMimeType: 'application/json',
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+              { temperature: 0.3, maxOutputTokens, responseMimeType: 'application/json' },
               { temperature: 0.3, maxOutputTokens },
             ]
-          : [{ temperature: 0.3, maxOutputTokens }];
+          : [
+              { temperature: 0.3, maxOutputTokens, responseMimeType: 'application/json' },
+              { temperature: 0.3, maxOutputTokens },
+            ];
 
         for (const genConfig of attemptConfigs) {
           const reqController = new AbortController();
@@ -690,12 +719,32 @@ export default function AiAssistantPanel({
     const fullPrompt = buildSystemPrompt();
 
     const applyAiResult = async (rawAiText: string) => {
-      const normalizedTags = normalizeInlineVisualTags(rawAiText);
+      const verified = parseAndVerifyAiExamResponse(rawAiText);
+      setUncertainItems(verified.uncertainItems);
+      setShowUncertainQueue(verified.uncertainItems.length > 0 && verified.verifiedCount === 0);
+
+      if (!verified.verifiedMarkdown) {
+        setResultText('');
+        onToast(
+          `Không có câu nào đạt kiểm định (${verified.uncertainItems.length} câu đưa vào hàng chờ kiểm tra thủ công).`,
+          'info'
+        );
+        return;
+      }
+
+      const normalizedTags = normalizeInlineVisualTags(verified.verifiedMarkdown);
       const cleanedText = autoDrawGraphs ? stripRedundantMarkdownBbt(normalizedTags) : normalizedTags;
       const resolved = await resolveAiAutoCrops(cleanedText, extractedImages);
       setResultText(resolved.processedText);
       setExtractedImages(resolved.finalImages);
-      onToast('AI đã tạo xong!', 'success');
+      if (verified.uncertainItems.length > 0) {
+        onToast(
+          `Đã tạo ${verified.verifiedCount} câu đạt kiểm định; ẩn ${verified.uncertainItems.length} câu nghi ngờ vào hàng chờ.`,
+          'info'
+        );
+      } else {
+        onToast(`AI đã tạo và kiểm định xong (${verified.verifiedCount} câu)!`, 'success');
+      }
     };
 
     let directAttempted = false;
@@ -753,6 +802,8 @@ export default function AiAssistantPanel({
           imagesBase64: imagesForServer.length > 0 ? imagesForServer : undefined,
           temperature: 0.3,
           maxOutputTokens: isHeavyTask ? 16384 : 4096,
+          responseMimeType: 'application/json',
+          responseSchema: AI_EXAM_RESPONSE_JSON_SCHEMA,
         }),
       });
 
@@ -835,8 +886,11 @@ export default function AiAssistantPanel({
     if (!resultText.trim()) return;
     setIsExportingDocx(true);
     try {
+      // Quy tắc xuất .docx: luôn xuất công thức chuẩn MathType/OMML, không xuất text thô dính ký hiệu $
+      const docxFormulaMode: WordFormulaMode =
+        formulaMode === 'latex' ? 'mathtype' : formulaMode;
       const blob = await exportExamToDocxBlob(resultText, {
-        formulaMode,
+        formulaMode: docxFormulaMode,
         underlineCorrect,
         autoDrawGraphs,
         widthCm: widthCm || 7,
@@ -1307,6 +1361,8 @@ export default function AiAssistantPanel({
             type="button"
             onClick={() => {
               setResultText('');
+              setUncertainItems([]);
+              setShowUncertainQueue(false);
               setRenderedFigures([]);
               setErrorMsg(null);
               setErrorIsQuota(false);
@@ -1347,6 +1403,44 @@ export default function AiAssistantPanel({
           </div>
         )}
       </div>
+
+      {/* Hàng chờ kiểm tra thủ công cho nội dung chưa đạt verification_status = "verified" */}
+      {uncertainItems.length > 0 && (
+        <div className="bg-amber-50/90 rounded-lg border border-amber-200 p-2.5 space-y-1.5 text-[11px] text-amber-900">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-bold text-amber-800">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Hàng chờ kiểm tra thủ công ({uncertainItems.length} câu chưa chắc chắn đã bị loại khỏi đề)
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowUncertainQueue((v) => !v)}
+              className="px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-[10px] font-semibold text-amber-800"
+            >
+              {showUncertainQueue ? 'Thu gọn' : 'Xem chi tiết'}
+            </button>
+          </div>
+          {showUncertainQueue && (
+            <div className="space-y-1.5 pt-1 border-t border-amber-200/80">
+              {uncertainItems.map((item, idx) => (
+                <div
+                  key={`uncertain-${idx}`}
+                  className="p-2 rounded bg-white border border-amber-200 space-y-1 overflow-x-auto"
+                >
+                  <div className="font-semibold text-amber-900">
+                    Câu {item.number} — <span className="text-rose-700">{item.uncertainty_reason || 'Chưa đạt kiểm định'}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-700">
+                    <MathRenderer content={item.question_text || ''} inline={false} className="!my-0 !p-1.5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Kết quả văn bản + xem trước công thức toán học & hình ảnh */}
       {resultText && (
@@ -1412,8 +1506,8 @@ export default function AiAssistantPanel({
                 .join('\n');
 
               return (
-                <div className="max-h-96 overflow-y-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
-                  <MathJaxRenderer
+                <div className="overflow-x-auto rounded border border-slate-200 bg-slate-50/70 p-2.5 text-[12px] text-slate-800">
+                  <MathRenderer
                     content={previewText}
                     inline={false}
                     className="!my-0 !p-0 !bg-transparent !border-0 text-[12px]"

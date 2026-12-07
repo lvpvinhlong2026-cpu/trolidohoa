@@ -84,3 +84,17 @@ mjx-container {
   margin-left: -50%;
   margin-right: 50%;
 }
+
+/* Zero-Broken-UI: KaTeX responsive overflow-x, no fixed height */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  height: auto !important;
+  padding: 0.25rem 0;
+}
+.inline-math-container,
+.block-math-container {
+  height: auto;
+  max-width: 100%;
+}
