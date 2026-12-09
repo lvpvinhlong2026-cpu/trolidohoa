@@ -465,12 +465,47 @@ export async function insertAiContentIntoWord(
       cursor.insertText('', window.Word.InsertLocation.replace);
       await context.sync();
       let hasInsertedAny = false;
-      let pendingSyncCount = 0;
-      const syncBatchIfNeeded = async (force = false) => {
-        if (force ? pendingSyncCount > 0 : pendingSyncCount >= 12) {
+      let mathtypeSupported = formulaMode === 'mathtype';
+      const ommlSupported = formulaMode === 'omml' || formulaMode === 'mathtype';
+
+      const tryInsertOoxml = async (ooxml: string): Promise<boolean> => {
+        try {
+          const ooxmlRange = hasInsertedAny
+            ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
+            : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
+          const nextCursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
           await context.sync();
-          pendingSyncCount = 0;
+          cursor = nextCursor;
+          hasInsertedAny = true;
+          return true;
+        } catch {
+          return false;
         }
+      };
+
+      const tryInsertParagraphOoxml = async (
+        buildOoxml: (mode: 'mathtype' | 'omml') => string
+      ): Promise<boolean> => {
+        if (mathtypeSupported) {
+          try {
+            if (await tryInsertOoxml(buildOoxml('mathtype'))) {
+              return true;
+            }
+          } catch {
+            // Chuyển sang OMML nếu không dựng được OOXML MathType
+          }
+          mathtypeSupported = false;
+        }
+        if (ommlSupported) {
+          try {
+            if (await tryInsertOoxml(buildOoxml('omml'))) {
+              return true;
+            }
+          } catch {
+            // Chuyển sang văn bản thuần nếu Word từ chối OOXML
+          }
+        }
+        return false;
       };
 
       for (let i = 0; i < lines.length; i++) {
@@ -606,36 +641,30 @@ export async function insertAiContentIntoWord(
         if (fourOptions) {
           const { rows, tabStopsTwips } = layoutMcqOptions(fourOptions);
           for (const row of rows) {
-            if (formulaMode === 'omml' || formulaMode === 'mathtype') {
-              try {
-                const ooxml = buildWordMultiOptionParagraphOoxml(
-                  row.map((opt) => ({
-                    text: opt.line,
-                    underlineLabel: opt.isCorrect && underlineCorrect,
-                    boldPrefix: true,
-                  })),
-                  {
-                    indentLeftTwips: 280,
-                    spaceAfterTwips: 40,
-                    tabStopsTwips,
-                    formulaMode,
-                  }
-                );
-                const ooxmlRange = hasInsertedAny
-                  ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
-                  : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
-                cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
-                hasInsertedAny = true;
-                pendingSyncCount += 1;
-                await syncBatchIfNeeded();
-                continue;
-              } catch {
-                // Fallback sang insertText nếu Word từ chối OOXML
-              }
+            const rowItems = row.map((opt) => ({
+              text: opt.line,
+              underlineLabel: opt.isCorrect && underlineCorrect,
+              boldPrefix: true,
+            }));
+            const rowOoxmlOpts = {
+              indentLeftTwips: 280,
+              spaceAfterTwips: 40,
+              tabStopsTwips,
+            };
+
+            if (
+              await tryInsertParagraphOoxml((mode) =>
+                buildWordMultiOptionParagraphOoxml(rowItems, { ...rowOoxmlOpts, formulaMode: mode })
+              )
+            ) {
+              continue;
             }
 
             const fallbackTransform =
-              transformText ?? (formulaMode === 'omml' ? convertLatexToUnicode : undefined);
+              transformText ??
+              (formulaMode === 'omml' || formulaMode === 'mathtype'
+                ? convertLatexToUnicode
+                : undefined);
             const rowText = row
               .map((opt) => (fallbackTransform ? fallbackTransform(opt.line) : opt.line))
               .join('\t');
@@ -649,10 +678,10 @@ export async function insertAiContentIntoWord(
             para.spaceBefore = 0;
             para.spaceAfter = 2;
             para.leftIndent = 14;
-            cursor = para.getRange(window.Word.RangeLocation.end);
+            const nextCursor = para.getRange(window.Word.RangeLocation.end);
+            await context.sync();
+            cursor = nextCursor;
             hasInsertedAny = true;
-            pendingSyncCount += 1;
-            await syncBatchIfNeeded();
           }
           i += 3;
           continue;
@@ -668,31 +697,27 @@ export async function insertAiContentIntoWord(
         const isDottedLine = /^\.{10,}$/.test(line.trim());
 
         // Nếu chọn Equation Word (OMML) hoặc MathType (OLE), dùng OOXML để chèn từng đoạn chuẩn đẹp
-        if (formulaMode === 'omml' || formulaMode === 'mathtype') {
-          try {
-            const ooxml = buildWordParagraphOoxml(line, {
-              underlineLabel: isCorrectLine && underlineCorrect,
-              boldPrefix: isQuestionHeader || isOptionLine,
-              indentLeftTwips: isOptionLine ? 280 : 0,
-              spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : isDottedLine ? 20 : 0,
-              spaceAfterTwips: isOptionLine ? 40 : isDottedLine ? 80 : 60,
-              formulaMode,
-            });
-            const ooxmlRange = hasInsertedAny
-              ? cursor.insertOoxml(ooxml, window.Word.InsertLocation.after)
-              : cursor.insertOoxml(ooxml, window.Word.InsertLocation.replace);
-            cursor = ooxmlRange.getRange(window.Word.RangeLocation.end);
-            hasInsertedAny = true;
-            pendingSyncCount += 1;
-            await syncBatchIfNeeded();
-            continue;
-          } catch {
-            // Fallback sang insertText nếu Word từ chối OOXML
-          }
+        const lineOoxmlOpts = {
+          underlineLabel: isCorrectLine && underlineCorrect,
+          boldPrefix: isQuestionHeader || isOptionLine,
+          indentLeftTwips: isOptionLine ? 280 : 0,
+          spaceBeforeTwips: isQuestionHeader && hasInsertedAny ? 120 : isDottedLine ? 20 : 0,
+          spaceAfterTwips: isOptionLine ? 40 : isDottedLine ? 80 : 60,
+        };
+
+        if (
+          await tryInsertParagraphOoxml((mode) =>
+            buildWordParagraphOoxml(line, { ...lineOoxmlOpts, formulaMode: mode })
+          )
+        ) {
+          continue;
         }
 
         const fallbackTransform =
-          transformText ?? (formulaMode === 'omml' ? convertLatexToUnicode : undefined);
+          transformText ??
+          (formulaMode === 'omml' || formulaMode === 'mathtype'
+            ? convertLatexToUnicode
+            : undefined);
         const finalLine = fallbackTransform ? fallbackTransform(line) : line;
         const para = hasInsertedAny
           ? cursor.insertParagraph(finalLine, window.Word.InsertLocation.after)
@@ -710,18 +735,14 @@ export async function insertAiContentIntoWord(
         if (isCorrectLine && underlineCorrect) {
           const optMatch = finalLine.match(/^[A-Da-d][\.\)]/);
           if (optMatch) {
-            const labelRanges = para.search(optMatch[0], { matchCase: true });
-            labelRanges.load('items');
-            // Đánh dấu gạch chân trên đoạn nếu không tìm riêng nhãn
             para.font.underline = window.Word.UnderlineType?.single ?? 'Single';
           }
         }
-        cursor = para.getRange(window.Word.RangeLocation.end);
+        const nextCursor = para.getRange(window.Word.RangeLocation.end);
+        await context.sync();
+        cursor = nextCursor;
         hasInsertedAny = true;
-        pendingSyncCount += 1;
-        await syncBatchIfNeeded();
       }
-      await syncBatchIfNeeded(true);
     });
 
     return {

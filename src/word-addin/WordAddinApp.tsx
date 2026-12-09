@@ -758,10 +758,10 @@ export default function WordAddinApp() {
         </button>
       </nav>
 
-      {/* Thông báo Toast */}
+      {/* Thông báo Toast (cố định để luôn thấy kể cả khi cuộn xuống dưới) */}
       {toast && (
         <div
-          className={`mx-2.5 mt-2 px-2.5 py-2 rounded-md border flex items-start gap-2 text-[11px] shadow-sm ${
+          className={`fixed top-2 left-2.5 right-2.5 z-50 px-2.5 py-2 rounded-md border flex items-start gap-2 text-[11px] shadow-md ${
             toast.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : toast.type === 'error'
