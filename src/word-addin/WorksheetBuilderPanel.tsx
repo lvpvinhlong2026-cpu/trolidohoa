@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   ClipboardList,
   ClipboardPaste,
   Code2,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   FileCheck2,
@@ -41,6 +43,8 @@ import {
   STORAGE_MODEL_ID,
 } from '../utils/geminiClientHelpers';
 import { insertAiContentIntoWord } from './officeBridge';
+import { exportExamToDocxBlob } from '../utils/docxExporter';
+import { WordFormulaMode } from '../utils/latexToOoxml';
 
 const DOTTED_LINE =
   '................................................................................';
@@ -126,7 +130,10 @@ export default function WorksheetBuilderPanel({
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [streamedChars, setStreamedChars] = useState<number>(0);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const [formulaMode, setFormulaMode] = useState<WordFormulaMode>('mathtype');
+  const [showMathTypeHelp, setShowMathTypeHelp] = useState<boolean>(false);
   const [isInserting, setIsInserting] = useState<boolean>(false);
+  const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
   const [renderedFigures, setRenderedFigures] = useState<
     { id: string; kind: 'graph' | 'bbt'; expr: string; dataUrl: string }[]
@@ -873,10 +880,11 @@ export default function WorksheetBuilderPanel({
     setIsInserting(true);
     try {
       const res = await insertAiContentIntoWord(resultText, {
-        formulaMode: isWordHost ? 'omml' : 'latex',
+        formulaMode,
         underlineCorrect: false,
         autoDrawGraphs: true,
         widthCm: widthCm || 7,
+        transformText: formulaMode === 'unicode' ? convertLatexToUnicode : undefined,
         renderVisualBlob:
           renderVisualBlob ??
           (async (kind, expr) => {
@@ -900,8 +908,52 @@ export default function WorksheetBuilderPanel({
 
   const handleCopyText = async () => {
     if (!resultText.trim()) return;
-    await navigator.clipboard.writeText(convertLatexToUnicode(resultText));
+    const text = formulaMode === 'unicode' ? convertLatexToUnicode(resultText) : resultText;
+    await navigator.clipboard.writeText(text);
     onToast('Đã sao chép nội dung Phiếu học tập!', 'success');
+  };
+
+  const handleDownloadDocx = async () => {
+    if (!resultText.trim()) return;
+    setIsExportingDocx(true);
+    try {
+      const docxFormulaMode: WordFormulaMode =
+        formulaMode === 'latex' ? 'mathtype' : formulaMode;
+      const blob = await exportExamToDocxBlob(resultText, {
+        formulaMode: docxFormulaMode,
+        underlineCorrect: false,
+        autoDrawGraphs: true,
+        widthCm: widthCm || 7,
+        renderVisualBlob:
+          renderVisualBlob ??
+          (async (kind, expr) => {
+            const asset = await renderAiVisualAsset(kind, expr);
+            return asset?.blob ?? null;
+          }),
+        uploadedImages: (worksheetImages.length > 0 ? worksheetImages : lessonImages).map(
+          (img) => ({
+            id: img.id,
+            dataUrl: img.dataUrl,
+          })
+        ),
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PhieuHocTap_${formulaMode === 'mathtype' ? 'MathType' : formulaMode}.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onToast(
+        formulaMode === 'mathtype'
+          ? 'Đã tải Phiếu học tập (.docx) chứa công thức MathType!'
+          : 'Đã tải Phiếu học tập (.docx) thành công!',
+        'success'
+      );
+    } catch (err: any) {
+      onToast(err?.message || 'Lỗi khi xuất file Word (.docx).', 'error');
+    } finally {
+      setIsExportingDocx(false);
+    }
   };
 
   const previewImageMap: Record<string, string> = {};
@@ -1136,6 +1188,22 @@ export default function WorksheetBuilderPanel({
           />
         </div>
 
+        {/* Định dạng công thức xuất ra Word */}
+        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
+          <span className="font-medium">Định dạng công thức:</span>
+          <select
+            value={formulaMode}
+            onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
+            className="px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-700"
+            title="Định dạng công thức khi chèn vào Word hoặc tải .docx"
+          >
+            <option value="mathtype">MathType (Trực tiếp)</option>
+            <option value="omml">Equation Word (Tự động)</option>
+            <option value="latex">LaTeX (MathType Alt+\)</option>
+            <option value="unicode">Unicode</option>
+          </select>
+        </div>
+
         {/* Nút tạo phiếu */}
         <div className="flex gap-1.5">
           <button
@@ -1310,13 +1378,79 @@ export default function WorksheetBuilderPanel({
             </button>
             <button
               type="button"
+              onClick={handleDownloadDocx}
+              disabled={isExportingDocx}
+              title="Tải file Word (.docx) chứa trực tiếp công thức đã chọn"
+              className="px-2.5 py-2 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
+            >
+              {isExportingDocx ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Tải .docx</span>
+            </button>
+            <button
+              type="button"
               onClick={handleCopyText}
-              className="px-3 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
+              className="px-2.5 py-2 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-[11px] flex items-center gap-1"
             >
               <Copy className="w-3.5 h-3.5" />
               <span>Copy</span>
             </button>
           </div>
+
+          {(formulaMode === 'mathtype' || formulaMode === 'latex') && (
+            <div className="rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900">
+              <button
+                type="button"
+                onClick={() => setShowMathTypeHelp((v) => !v)}
+                className="w-full flex items-center justify-between gap-1 font-semibold text-left hover:text-amber-700"
+              >
+                <span className="flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                  <span>Lỗi Word báo &quot;Equation is not responding&quot; khi mở MathType?</span>
+                </span>
+                <span className="shrink-0 text-[9px] underline">
+                  {showMathTypeHelp ? 'Thu gọn' : 'Xem cách sửa'}
+                </span>
+              </button>
+
+              {showMathTypeHelp && (
+                <div className="mt-1.5 pt-1.5 border-t border-amber-200/80 space-y-1 text-[10px] leading-relaxed text-slate-700">
+                  <p className="font-semibold text-amber-900">
+                    Cách tắt MathType bị treo chạy ngầm trên Windows:
+                  </p>
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    <li>
+                      Nhấn <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">Ctrl + Shift + Esc</code> mở <strong>Task Manager</strong> → chuyển sang tab <strong>Details</strong>.
+                    </li>
+                    <li>
+                      Gõ phím <strong>M</strong> để tìm <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">MathType.exe</code> và <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">MathTypeLib.exe</code>.
+                    </li>
+                    <li>
+                      Chuột phải vào từng tiến trình → chọn <strong>End task</strong>, sau đó quay lại Word nhấp đúp mở lại công thức.
+                    </li>
+                  </ol>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[9px] text-slate-500">
+                      Hoặc dùng lệnh nhanh trong <code className="font-mono">Win + R</code>:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText('taskkill /F /IM MathType.exe /IM MathTypeLib.exe');
+                        onToast('Đã copy lệnh tắt MathType! Nhấn Win + R, dán rồi Enter.', 'info');
+                      }}
+                      className="px-1.5 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-[9px] shrink-0"
+                    >
+                      Copy lệnh taskkill
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

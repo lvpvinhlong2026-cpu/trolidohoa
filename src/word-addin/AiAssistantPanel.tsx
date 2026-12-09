@@ -132,6 +132,7 @@ export default function AiAssistantPanel({
 
   const [prompt, setPrompt] = useState<string>('');
   const [formulaMode, setFormulaMode] = useState<WordFormulaMode>('mathtype');
+  const [showMathTypeHelp, setShowMathTypeHelp] = useState<boolean>(false);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
@@ -1598,6 +1599,58 @@ export default function AiAssistantPanel({
               <span>Copy</span>
             </button>
           </div>
+
+          {(formulaMode === 'mathtype' || formulaMode === 'latex') && (
+            <div className="rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900">
+              <button
+                type="button"
+                onClick={() => setShowMathTypeHelp((v) => !v)}
+                className="w-full flex items-center justify-between gap-1 font-semibold text-left hover:text-amber-700"
+              >
+                <span className="flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                  <span>Lỗi Word báo &quot;Equation is not responding&quot; khi mở MathType?</span>
+                </span>
+                <span className="shrink-0 text-[9px] underline">
+                  {showMathTypeHelp ? 'Thu gọn' : 'Xem cách sửa'}
+                </span>
+              </button>
+
+              {showMathTypeHelp && (
+                <div className="mt-1.5 pt-1.5 border-t border-amber-200/80 space-y-1 text-[10px] leading-relaxed text-slate-700">
+                  <p className="font-semibold text-amber-900">
+                    Cách tắt MathType bị treo chạy ngầm trên Windows:
+                  </p>
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    <li>
+                      Nhấn <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">Ctrl + Shift + Esc</code> mở <strong>Task Manager</strong> → chuyển sang tab <strong>Details</strong>.
+                    </li>
+                    <li>
+                      Gõ phím <strong>M</strong> để tìm <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">MathType.exe</code> và <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[9px]">MathTypeLib.exe</code>.
+                    </li>
+                    <li>
+                      Chuột phải vào từng tiến trình → chọn <strong>End task</strong>, sau đó quay lại Word nhấp đúp mở lại công thức.
+                    </li>
+                  </ol>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[9px] text-slate-500">
+                      Hoặc dùng lệnh nhanh trong <code className="font-mono">Win + R</code>:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText('taskkill /F /IM MathType.exe /IM MathTypeLib.exe');
+                        onToast('Đã copy lệnh tắt MathType! Nhấn Win + R, dán rồi Enter.', 'info');
+                      }}
+                      className="px-1.5 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-[9px] shrink-0"
+                    >
+                      Copy lệnh taskkill
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
