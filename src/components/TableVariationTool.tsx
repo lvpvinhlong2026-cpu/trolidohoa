@@ -1565,6 +1565,7 @@ export default function TableVariationTool({
                   <div className="w-full overflow-x-auto p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-center">
                     <svg
                       ref={svgRef}
+                      data-word-export="svg"
                       viewBox={`0 0 ${svgW} ${svgH}`}
                       className="w-full max-w-[740px] h-auto select-none"
                       style={{ fontFamily: fontFamilyStyle }}

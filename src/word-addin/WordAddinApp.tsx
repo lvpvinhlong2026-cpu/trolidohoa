@@ -352,16 +352,32 @@ export default function WordAddinApp() {
 
   // Lấy Blob ảnh 300 DPI của tab hiện tại
   const getCurrentExportBlob = async (): Promise<Blob> => {
-
     let targetCanvas: HTMLCanvasElement | null = null;
     if (activeTab === 'graph' && graphSubMode === 'oxy') {
       targetCanvas = graphCanvasRef.current;
     } else if (embeddedContainerRef.current) {
-      targetCanvas = embeddedContainerRef.current.querySelector('canvas');
+      const domExportEl = embeddedContainerRef.current.querySelector('[data-word-export="dom"]') as HTMLElement | null;
+      if (domExportEl) {
+        const { toCanvas } = await import('html-to-image');
+        targetCanvas = await toCanvas(domExportEl, {
+          backgroundColor: '#ffffff',
+          pixelRatio: 3,
+        });
+      }
       if (!targetCanvas) {
-        const svgEl = embeddedContainerRef.current.querySelector('svg');
-        if (svgEl) {
-          targetCanvas = await svgToCanvas(svgEl as SVGSVGElement);
+        targetCanvas = embeddedContainerRef.current.querySelector('canvas');
+      }
+      if (!targetCanvas) {
+        const explicitSvg = embeddedContainerRef.current.querySelector('svg[data-word-export="svg"]') as SVGSVGElement | null;
+        const fallbackSvg = explicitSvg
+          ? explicitSvg
+          : Array.from(
+              embeddedContainerRef.current.querySelectorAll('svg') as NodeListOf<SVGSVGElement>
+            ).find(
+              (el) => !el.classList.contains('lucide') && el.getBoundingClientRect().width >= 100
+            ) ?? null;
+        if (fallbackSvg) {
+          targetCanvas = await svgToCanvas(fallbackSvg as SVGSVGElement);
         }
       }
     }

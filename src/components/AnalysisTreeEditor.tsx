@@ -883,6 +883,7 @@ export default function AnalysisTreeEditor() {
           <div className="flex-1 overflow-auto p-4 sm:p-6 flex bg-slate-50/40 dark:bg-slate-950/40 min-h-[420px]">
             <div
               ref={diagramRef}
+              data-word-export="dom"
               className="relative bg-white rounded-xl shadow-xs border border-slate-100 select-none shrink-0 m-auto"
               style={{ width: `${width}px`, height: `${height}px` }}
               onClick={() => {
