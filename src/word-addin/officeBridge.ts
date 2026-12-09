@@ -460,6 +460,51 @@ export async function insertAiContentIntoWord(
   let imagesInserted = 0;
 
   if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
+    // Ưu tiên chèn trực tiếp gói .docx hoàn chỉnh qua insertFileFromBase64 khi dùng MathType/OMML
+    // vì Word hỗ trợ đầy đủ OLE Equation.DSMT4 và ảnh nhúng trong .docx (insertOoxml thường từ chối OLE).
+    if (formulaMode === 'mathtype' || formulaMode === 'omml') {
+      try {
+        const { exportExamToDocxBlob } = await import('../utils/docxExporter');
+        const docxBlob = await exportExamToDocxBlob(rawContent, {
+          formulaMode,
+          underlineCorrect,
+          autoDrawGraphs,
+          widthCm,
+          renderVisualBlob,
+          uploadedImages,
+        });
+        // Giới hạn của Office.js insertFileFromBase64 là 4 MB
+        if (docxBlob.size > 0 && docxBlob.size < 3.8 * 1024 * 1024) {
+          const docxBase64 = await blobToBase64(docxBlob);
+          let fileInserted = false;
+          await window.Word.run(async (context: any) => {
+            const selection = context.document.getSelection();
+            if (typeof selection.insertFileFromBase64 === 'function') {
+              const insertedRange = selection.insertFileFromBase64(
+                docxBase64,
+                window.Word.InsertLocation.replace
+              );
+              insertedRange.select(window.Word.SelectionMode.end);
+              await context.sync();
+              fileInserted = true;
+            }
+          });
+          if (fileInserted) {
+            return {
+              mode: 'word',
+              message:
+                formulaMode === 'mathtype'
+                  ? 'Đã chèn nội dung kèm công thức MathType vào tài liệu Word!'
+                  : 'Đã chèn nội dung kèm công thức Equation vào tài liệu Word!',
+              imagesInserted: 0,
+            };
+          }
+        }
+      } catch {
+        // Nếu insertFileFromBase64 không khả dụng hoặc bị từ chối, fallback sang chèn từng đoạn
+      }
+    }
+
     await window.Word.run(async (context: any) => {
       let cursor = context.document.getSelection();
       cursor.insertText('', window.Word.InsertLocation.replace);
