@@ -102,7 +102,7 @@ QUY TẮC BẮT BUỘC VỀ ĐỊNH DẠNG JSON & TỰ KIỂM TRA TOÁN HỌC (Z
       "number": 1,
       "chapter": "Chương I" | "Chương II" | "...",
       "question_text": "Nội dung câu hỏi (chưa gồm chữ Câu 1.)",
-      "visual_tag": "[VẼ_BBT: ...] hoặc [VẼ_ĐỒ_THỊ: ...] hoặc [VẼ_HÌNH: <svg>...</svg>] nếu có (1 dòng)",
+      "visual_tag": "CHỈ chọn 1 thẻ phù hợp nhất: [VẼ_BBT: ...] hoặc [VẼ_ĐỒ_THỊ: ...] với hàm số; chỉ dùng [VẼ_HÌNH: <svg>...</svg>] cho hình học (dùng nháy đơn ' trong thuộc tính SVG)",
       "options": ["A. ...", "*B. ...", "C. ...", "D. ..."],
       "correct_answer": "B" hoặc "Đáp số: 12",
       "solution": "Lời giải chi tiết (nếu được yêu cầu)",
@@ -117,13 +117,19 @@ QUY TẮC BẮT BUỘC VỀ ĐỊNH DẠNG JSON & TỰ KIỂM TRA TOÁN HỌC (Z
     }
   ]
 }
-2. ESCAPE LATEX TRONG JSON: Mọi dấu gạch chéo ngược LaTeX trong chuỗi JSON BẮT BUỘC phải escape thành hai dấu (vd: "\\\\frac{1}{2}", "\\\\sqrt{x}", "\\\\int_0^1", "\\\\vec{a}").
+2. ESCAPE LATEX & TIẾNG VIỆT TRONG JSON:
+   - Mọi nội dung tiếng Việt (kể cả trong "solution" và "notes") BẮT BUỘC viết tiếng Việt có dấu đầy đủ, chuẩn chính tả; TUYỆT ĐỐI KHÔNG viết không dấu.
+   - Khi cần xuống dòng trong chuỗi JSON, dùng xuống dòng JSON chuẩn (\n), KHÔNG viết thành hai dấu gạch chéo (\\n).
+   - Mọi công thức, tập hợp, ký hiệu toán học (ở cả "question_text", "options" A/B/C/D và "solution") BẮT BUỘC bọc trong cặp dấu "$...$" (vd: "A. $\\\\{m; p\\\\}$", "$(1; +\\\\infty)$"); KHÔNG viết LaTeX trần ngoài "$...$".
+   - Mọi dấu gạch chéo ngược của lệnh LaTeX trong chuỗi JSON BẮT BUỘC escape thành hai dấu (vd: "\\\\frac{1}{2}", "\\\\sqrt{x}", "\\\\int_0^1", "\\\\vec{a}").
 3. QUY TRÌNH TỰ KIỂM TRA 3 BƯỚC BẮT BUỘC CHO MỌI CÂU:
    - Bước 1 (domain_and_range_ok): Kiểm tra điều kiện xác định và miền giá trị.
    - Bước 2 (algebra_and_derivative_ok): Kiểm tra lại phép biến đổi đại số/giải tích (thế nghiệm, dấu đạo hàm, giá trị biên).
    - Bước 3 (solution_matches_answer): Đối chiếu tính nhất quán giữa lời giải và đáp án cuối cùng.
-4. NGUYÊN TẮC "KHÔNG CHẮC CHẮN = KHÔNG HIỂN THỊ":
-   - Nếu đề bài thiếu giả thiết, hình ảnh mờ không đọc rõ số liệu, hoặc kết quả giữa các bước không khớp nhau, BẮT BUỘC đặt verification_status = "uncertain" và ghi rõ uncertainty_reason — TUYỆT ĐỐI KHÔNG tự đoán đáp án.`.trim();
+4. CHUẨN SGK KẾT NỐI TRI THỨC VỚI CUỘC SỐNG (GDPT 2018) & ZERO-HALLUCINATION:
+   - Bám sát 100% định nghĩa, thuật ngữ, ký hiệu và phương pháp giải của SGK "Kết nối tri thức với cuộc sống" (NXB Giáo dục Việt Nam). Không dùng kiến thức đã giảm tải của chương trình cũ (2006).
+   - Nếu đề bài thiếu giả thiết, hình ảnh mờ không đọc rõ số liệu, hoặc quy định chưa được xác thực chắc chắn: TUYỆT ĐỐI KHÔNG ĐOÁN MÒ HAY TỰ BỊA SỐ LIỆU. Đặt verification_status = "uncertain" và ghi uncertainty_reason đúng mẫu:
+     "⚠️ Thông tin chưa đủ cơ sở xác thực: [Nêu rõ phần đề mờ / thiếu dữ kiện / chưa có văn bản]. Vui lòng bổ sung hoặc tải lên tài liệu gốc để hệ thống xử lý chính xác."`.trim();
 
 /**
  * Phục hồi chuỗi JSON có chứa ký tự LaTeX bị AI quên double-escape (\frac, \sqrt, \times, \tan, \beta, \rho...).
@@ -135,6 +141,46 @@ function repairUnescapedLatexInJson(jsonStr: string): string {
     /\\(?!["\\/bfnrtu]|u[0-9a-fA-F]{4})/g,
     '\\\\'
   );
+}
+
+function escapeControlCharsInsideJsonStrings(jsonStr: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < jsonStr.length; i++) {
+    const ch = jsonStr[i];
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      out += ch;
+      continue;
+    }
+    if (inString) {
+      if (ch === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (ch === '\r') {
+        out += '\\r';
+        continue;
+      }
+      if (ch === '\t') {
+        out += '\\t';
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
 }
 
 function tryParseJsonPayload(rawText: string): AiExamStructuredResponse | null {
@@ -149,7 +195,12 @@ function tryParseJsonPayload(rawText: string): AiExamStructuredResponse | null {
     cleaned = cleaned.slice(firstBrace, lastBrace + 1);
   }
 
-  const attempts = [cleaned, repairUnescapedLatexInJson(cleaned)];
+  const attempts = [
+    cleaned,
+    repairUnescapedLatexInJson(cleaned),
+    escapeControlCharsInsideJsonStrings(cleaned),
+    escapeControlCharsInsideJsonStrings(repairUnescapedLatexInJson(cleaned)),
+  ];
   for (const candidate of attempts) {
     try {
       const parsed = JSON.parse(candidate);
@@ -163,9 +214,14 @@ function tryParseJsonPayload(rawText: string): AiExamStructuredResponse | null {
   return null;
 }
 
+function normalizeAiTextNewlines(text: string): string {
+  // Chuyển \n bị AI double-escape thành xuống dòng thật (tránh đụng \neq, \nabla, \notin, \nu, \natural, \nrightarrow)
+  return text.replace(/\\n(?![a-zA-Z])/g, '\n');
+}
+
 function buildQuestionMarkdown(q: AiExamQuestionItem): string {
   const lines: string[] = [];
-  const qText = (q.question_text || '').trim();
+  const qText = normalizeAiTextNewlines((q.question_text || '').trim());
   const prefix = /^Câu\s+\d+[\.:]/i.test(qText) ? '' : `Câu ${q.number}. `;
   lines.push(`${prefix}${qText}`);
 
@@ -175,7 +231,7 @@ function buildQuestionMarkdown(q: AiExamQuestionItem): string {
 
   if (Array.isArray(q.options) && q.options.length > 0) {
     for (const opt of q.options) {
-      if (opt && opt.trim()) lines.push(opt.trim());
+      if (opt && opt.trim()) lines.push(normalizeAiTextNewlines(opt.trim()));
     }
   }
 
@@ -184,12 +240,12 @@ function buildQuestionMarkdown(q: AiExamQuestionItem): string {
     q.correct_answer.trim() &&
     (!q.options || q.options.length === 0)
   ) {
-    const ans = q.correct_answer.trim();
+    const ans = normalizeAiTextNewlines(q.correct_answer.trim());
     lines.push(/^Đáp\s*số:/i.test(ans) ? ans : `Đáp số: ${ans}`);
   }
 
   if (q.solution && q.solution.trim()) {
-    const sol = q.solution.trim();
+    const sol = normalizeAiTextNewlines(q.solution.trim());
     lines.push(/^Lời\s*giải:/i.test(sol) ? sol : `Lời giải: ${sol}`);
   }
 
@@ -211,8 +267,10 @@ export function parseAndVerifyAiExamResponse(rawText: string): VerifiedExamParse
       examTitle: '',
       overallStatus: 'uncertain',
       overallUncertaintyReason:
-        'AI không trả về đúng cấu trúc JSON Schema kiểm định' +
-        (latexCheck.valid ? '.' : ` (kèm ${latexCheck.errors.length} lỗi cú pháp LaTeX).`),
+        '⚠️ Thông tin chưa đủ cơ sở xác thực: AI trả về chưa đúng cấu trúc kiểm định chuẩn' +
+        (latexCheck.valid
+          ? '. Vui lòng bổ sung hoặc thử gửi lại để hệ thống xử lý chính xác.'
+          : ` (phát hiện ${latexCheck.errors.length} lỗi cú pháp công thức).`),
       verifiedMarkdown: '',
       verifiedCount: 0,
       uncertainItems: [
@@ -221,7 +279,7 @@ export function parseAndVerifyAiExamResponse(rawText: string): VerifiedExamParse
           question_text: rawText.slice(0, 1500),
           verification_status: 'uncertain',
           uncertainty_reason:
-            'Đầu ra không tuân thủ JSON Schema bắt buộc nên hệ thống tạm giữ ở hàng chờ kiểm tra thủ công.',
+            '⚠️ Thông tin chưa đủ cơ sở xác thực: Đầu ra chưa đạt cấu trúc kiểm định chuẩn nên hệ thống tạm giữ để kiểm tra thủ công.',
         },
       ],
     };

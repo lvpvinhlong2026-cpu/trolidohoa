@@ -324,7 +324,7 @@ async function startServer() {
         return res.status(400).json({ error: "Thiếu Google Gemini API Key. Vui lòng nhập ít nhất 1 Key." });
       }
 
-      const resolvedTemp = typeof temperature === 'number' ? temperature : 0.7;
+      const resolvedTemp = typeof temperature === 'number' ? temperature : 0.15;
       const requestedTokens =
         typeof maxOutputTokens === 'number' && Number.isFinite(maxOutputTokens)
           ? Math.round(maxOutputTokens)

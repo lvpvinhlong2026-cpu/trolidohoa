@@ -685,7 +685,7 @@ export default function WordAddinApp() {
   return (
     <div className="min-h-screen flex flex-col bg-[#f3f2f1] text-slate-800 font-sans text-xs select-none">
       {/* Header Word Add-in */}
-      <header className="bg-[#0d7377] text-white px-3 py-2 flex items-center justify-between shadow-sm shrink-0">
+      <header className="bg-[#0066CC] text-white px-3 py-2 flex items-center justify-between shadow-sm shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="w-4 h-4 text-teal-200 shrink-0" />
           <div className="truncate">
@@ -721,7 +721,7 @@ export default function WordAddinApp() {
           onClick={() => setActiveTab('graph')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'graph'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              ? 'border-[#0066CC] text-[#0066CC] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
@@ -732,7 +732,7 @@ export default function WordAddinApp() {
           onClick={() => setActiveTab('bbt')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'bbt'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              ? 'border-[#0066CC] text-[#0066CC] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
@@ -743,7 +743,7 @@ export default function WordAddinApp() {
           onClick={() => setActiveTab('tree')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'tree'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              ? 'border-[#0066CC] text-[#0066CC] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
@@ -754,7 +754,7 @@ export default function WordAddinApp() {
           onClick={() => setActiveTab('ai')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'ai'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              ? 'border-[#0066CC] text-[#0066CC] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
@@ -765,7 +765,7 @@ export default function WordAddinApp() {
           onClick={() => setActiveTab('worksheet')}
           className={`flex-1 py-2 px-1.5 flex items-center justify-center gap-1 font-semibold border-b-2 transition-colors whitespace-nowrap text-[11px] ${
             activeTab === 'worksheet'
-              ? 'border-[#0d7377] text-[#0d7377] bg-teal-50/50'
+              ? 'border-[#0066CC] text-[#0066CC] bg-teal-50/50'
               : 'border-transparent text-slate-600 hover:bg-slate-50'
           }`}
         >
@@ -809,7 +809,7 @@ export default function WordAddinApp() {
                 onClick={() => setGraphSubMode(item.id)}
                 className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
                   graphSubMode === item.id
-                    ? 'bg-[#0d7377] text-white'
+                    ? 'bg-[#0066CC] text-white'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -848,7 +848,7 @@ export default function WordAddinApp() {
                 onClick={() => setTreeSubMode(item.id)}
                 className={`py-1.5 px-1 rounded text-[10px] font-semibold transition-colors ${
                   treeSubMode === item.id
-                    ? 'bg-[#0d7377] text-white'
+                    ? 'bg-[#0066CC] text-white'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -869,7 +869,7 @@ export default function WordAddinApp() {
                 {officeStatus.isWordHost && (
                   <button
                     onClick={handleReadFromWord}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0d7377] border border-teal-200 text-[10px] font-semibold transition-colors"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#0066CC] border border-teal-200 text-[10px] font-semibold transition-colors"
                     title="Lấy biểu thức đang bôi đen trong Word"
                   >
                     <ScanText className="w-3 h-3" />
@@ -883,7 +883,7 @@ export default function WordAddinApp() {
                 value={expression}
                 onChange={(e) => setExpression(e.target.value)}
                 placeholder="VD: x^3 - 3x + 2 hoặc (2x-1)/(x-1)"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 focus:border-[#0d7377] focus:ring-1 focus:ring-[#0d7377] outline-none font-mono text-[12px] bg-slate-50"
+                className="w-full px-2.5 py-1.5 rounded border border-slate-300 focus:border-[#0066CC] focus:ring-1 focus:ring-[#0066CC] outline-none font-mono text-[12px] bg-slate-50"
               />
 
               {/* Mẫu nhanh */}
@@ -894,7 +894,7 @@ export default function WordAddinApp() {
                     onClick={() => setExpression(p.expr)}
                     className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
                       expression === p.expr
-                        ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                        ? 'bg-[#0066CC] text-white border-[#0066CC]'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -911,14 +911,14 @@ export default function WordAddinApp() {
                 onClick={() => setShowAiPanel((prev) => !prev)}
                 className="w-full px-2.5 py-2 flex items-center justify-between bg-gradient-to-r from-teal-50/90 to-sky-50/70 hover:from-teal-50 hover:to-sky-100/70 transition-colors"
               >
-                <span className="flex items-center gap-1.5 font-bold text-[11px] text-[#0d7377]">
+                <span className="flex items-center gap-1.5 font-bold text-[11px] text-[#0066CC]">
                   <Wand2 className="w-3.5 h-3.5" />
                   <span>AI cân chỉnh theo mẫu tải lên</span>
                 </span>
                 {showAiPanel ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-[#0d7377]" />
+                  <ChevronUp className="w-3.5 h-3.5 text-[#0066CC]" />
                 ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-[#0d7377]" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[#0066CC]" />
                 )}
               </button>
 
@@ -926,7 +926,7 @@ export default function WordAddinApp() {
                 <div className="p-2.5 space-y-2 border-t border-teal-100">
                   <div className="flex gap-1.5">
                     <label className="flex-1 py-1.5 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
-                      <Upload className="w-3.5 h-3.5 text-[#0d7377]" />
+                      <Upload className="w-3.5 h-3.5 text-[#0066CC]" />
                       <span>Tải ảnh mẫu</span>
                       <input
                         type="file"
@@ -940,7 +940,7 @@ export default function WordAddinApp() {
                       onClick={handlePasteSampleFromClipboard}
                       className="flex-1 py-1.5 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      <ClipboardPaste className="w-3.5 h-3.5 text-[#0d7377]" />
+                      <ClipboardPaste className="w-3.5 h-3.5 text-[#0066CC]" />
                       <span>Dán mẫu</span>
                     </button>
                   </div>
@@ -971,7 +971,7 @@ export default function WordAddinApp() {
                       type="checkbox"
                       checked={detectExpression}
                       onChange={(e) => setDetectExpression(e.target.checked)}
-                      className="accent-[#0d7377]"
+                      className="accent-[#0066CC]"
                     />
                     <span>Nhận diện cả hàm số từ ảnh mẫu</span>
                   </label>
@@ -980,7 +980,7 @@ export default function WordAddinApp() {
                     type="button"
                     onClick={handleRunAiCalibration}
                     disabled={isCalibrating || !sampleImageDataUrl}
-                    className="w-full py-1.5 px-2.5 rounded bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-50 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+                    className="w-full py-1.5 px-2.5 rounded bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-50 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
                   >
                     {isCalibrating ? (
                       <>
@@ -1041,7 +1041,7 @@ export default function WordAddinApp() {
                           type="checkbox"
                           checked={showExtrema}
                           onChange={(e) => setShowExtrema(e.target.checked)}
-                          className="accent-[#0d7377]"
+                          className="accent-[#0066CC]"
                         />
                         <span>Cực trị</span>
                       </label>
@@ -1050,7 +1050,7 @@ export default function WordAddinApp() {
                           type="checkbox"
                           checked={showIntersections}
                           onChange={(e) => setShowIntersections(e.target.checked)}
-                          className="accent-[#0d7377]"
+                          className="accent-[#0066CC]"
                         />
                         <span>Giao trục</span>
                       </label>
@@ -1059,7 +1059,7 @@ export default function WordAddinApp() {
                           type="checkbox"
                           checked={showAsymptotes}
                           onChange={(e) => setShowAsymptotes(e.target.checked)}
-                          className="accent-[#0d7377]"
+                          className="accent-[#0066CC]"
                         />
                         <span>Tiệm cận</span>
                       </label>
@@ -1096,7 +1096,7 @@ export default function WordAddinApp() {
                       <button
                         type="button"
                         onClick={resetLabelOffsets}
-                        className="text-[#0d7377] font-semibold hover:underline shrink-0"
+                        className="text-[#0066CC] font-semibold hover:underline shrink-0"
                       >
                         Đặt lại vị trí
                       </button>
@@ -1120,7 +1120,7 @@ export default function WordAddinApp() {
             <Suspense
               fallback={
                 <div className="py-8 flex items-center justify-center gap-2 text-slate-500 text-[11px]">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#0d7377]" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0066CC]" />
                   <span>Đang nạp công cụ...</span>
                 </div>
               }
@@ -1196,7 +1196,7 @@ export default function WordAddinApp() {
         <button
           onClick={handleInsertToWord}
           disabled={isBusy}
-          className="w-full py-2.5 px-3 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[12px] flex items-center justify-center gap-2 shadow-xs transition-colors"
+          className="w-full py-2.5 px-3 rounded-md bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-60 text-white font-bold text-[12px] flex items-center justify-center gap-2 shadow-xs transition-colors"
         >
           <FileCheck2 className="w-4 h-4" />
           <span>

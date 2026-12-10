@@ -78,7 +78,7 @@ export default function RibbonTabStrip({
               }}
               className={`h-[36px] px-3.5 text-xs transition-all cursor-pointer whitespace-nowrap flex items-center justify-center shrink-0 ${
                 isActive
-                  ? 'font-bold text-[#242424] dark:text-white bg-white dark:bg-slate-900 border-b-[3px] border-[#0F6CBD] dark:border-sky-400 -mb-[1px]'
+                  ? 'font-bold text-[#242424] dark:text-white bg-white dark:bg-slate-900 border-b-[3px] border-[#0066CC] dark:border-sky-400 -mb-[1px]'
                   : 'font-normal text-[#424242] dark:text-slate-400 hover:bg-[#EDEBE9] dark:hover:bg-slate-800 hover:text-[#242424] dark:hover:text-slate-200 border-b-[3px] border-transparent'
               }`}
             >
@@ -87,7 +87,7 @@ export default function RibbonTabStrip({
           );
         })}
 
-        {/* CONTEXTUAL TAB: ĐỊNH DẠNG ĐỐI TƯỢNG (Chữ màu xanh dương #0F6CBD, chỉ hiện khi chọn đối tượng) */}
+        {/* CONTEXTUAL TAB: ĐỊNH DẠNG ĐỐI TƯỢNG (Chữ màu xanh dương #0066CC, chỉ hiện khi chọn đối tượng) */}
         {hasSelectedElement && (
           <button
             role="tab"
@@ -101,11 +101,11 @@ export default function RibbonTabStrip({
             }}
             className={`h-[36px] px-3.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0 animate-in fade-in ${
               activeTab === 'format'
-                ? 'text-[#0F6CBD] bg-white dark:bg-slate-900 border-b-[3px] border-[#0F6CBD] -mb-[1px]'
-                : 'text-[#0F6CBD] bg-sky-50/70 hover:bg-sky-100/80 border-b-[3px] border-transparent'
+                ? 'text-[#0066CC] bg-white dark:bg-slate-900 border-b-[3px] border-[#0066CC] -mb-[1px]'
+                : 'text-[#0066CC] bg-sky-50/70 hover:bg-sky-100/80 border-b-[3px] border-transparent'
             }`}
           >
-            <Sparkles size={13} className="text-[#0F6CBD]" />
+            <Sparkles size={13} className="text-[#0066CC]" />
             <span>Định dạng đối tượng</span>
           </button>
         )}

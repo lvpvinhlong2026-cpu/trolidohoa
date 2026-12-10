@@ -76,6 +76,7 @@ export interface RibbonCommandPanelProps {
   onCopyWord: () => void;
   onDownloadPng: () => void;
   onDownloadSvg: () => void;
+  onDownloadDocx?: () => void;
   onSelectTemplate: (category: string, presetKey: string) => void;
   onRibbonAction?: (action: { type: string; [key: string]: any }) => void;
   graphSubTab?: 'graph' | 'inequality' | 'number_line';
@@ -94,10 +95,12 @@ function ExportGroup({
   onCopyWord,
   onDownloadPng,
   onDownloadSvg,
+  onDownloadDocx,
 }: {
   onCopyWord: () => void;
   onDownloadPng: () => void;
   onDownloadSvg: () => void;
+  onDownloadDocx?: () => void;
 }) {
   return (
     <div className="flex flex-col justify-between px-2 min-w-[170px] ml-auto shrink-0 select-none">
@@ -105,7 +108,7 @@ function ExportGroup({
         <button
           type="button"
           onClick={onCopyWord}
-          className="h-[64px] px-3.5 flex flex-col items-center justify-center rounded-[4px] bg-[#0F6CBD] hover:bg-[#115EA3] active:bg-[#0C5494] text-white font-semibold transition cursor-pointer shadow-xs"
+          className="h-[64px] px-3.5 flex flex-col items-center justify-center rounded-[4px] bg-[#0066CC] hover:bg-[#0052A3] active:bg-[#004488] text-white font-semibold transition cursor-pointer shadow-xs"
           title="Tự động căn lề 24px đều 4 cạnh, xuất 300 DPI và sao chép vào Clipboard (Ctrl + V vào Word)"
         >
           <Copy size={18} className="mb-1" />
@@ -117,10 +120,13 @@ function ExportGroup({
           label="Tải PNG"
           icon={Download}
           variant="large"
-          ariaLabel="Menu tải ảnh"
+          ariaLabel="Menu tải ảnh và xuất Word"
           items={[
             { id: 'png', label: 'Tải PNG (300 DPI, Lề 24px)', shortcut: 'PNG', onClick: onDownloadPng },
             { id: 'svg', label: 'Tải Vector SVG sắc nét', shortcut: 'SVG', onClick: onDownloadSvg },
+            ...(onDownloadDocx
+              ? [{ id: 'docx', label: 'Xuất file Word (.docx)', shortcut: 'DOCX', onClick: onDownloadDocx }]
+              : []),
           ]}
         />
       </div>
@@ -176,7 +182,7 @@ function MathFormattingGroup({
             onClick={() => onSelectFont('times')}
             className={`h-[26px] px-2 rounded-[3px] text-xs border font-serif font-bold transition cursor-pointer ${
               isTimes && !isLatex
-                ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC]'
                 : 'border-[#E1DFDD] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
             }`}
             title="Phông chữ Times New Roman chuẩn tài liệu Word"
@@ -189,19 +195,19 @@ function MathFormattingGroup({
             onClick={() => onSelectFont('latex')}
             className={`h-[26px] px-2 rounded-[3px] text-xs border font-mono transition cursor-pointer ${
               isLatex
-                ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold'
+                ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold'
                 : 'border-[#E1DFDD] dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
             }`}
-            title="Phông chữ công thức LaTeX KaTeX"
+            title="Chế độ công thức Word Equation OMML / LaTeX / KaTeX"
           >
-            <span>LaTeX KaTeX</span>
+            <span>OMML / KaTeX</span>
           </button>
 
           {/* Chọn kích thước chữ (12 ˅) chuẩn Office Ribbon */}
           <select
             value={fontSize || 12}
             onChange={(e) => onChangeFontSize(Number(e.target.value))}
-            className="h-[26px] px-1 text-xs font-semibold border border-[#E1DFDD] dark:border-slate-700 rounded-[3px] bg-white dark:bg-slate-800 text-[#242424] dark:text-slate-100 outline-none w-[52px] cursor-pointer hover:border-[#0F6CBD] transition"
+            className="h-[26px] px-1 text-xs font-semibold border border-[#E1DFDD] dark:border-slate-700 rounded-[3px] bg-white dark:bg-slate-800 text-[#242424] dark:text-slate-100 outline-none w-[52px] cursor-pointer hover:border-[#0066CC] transition"
             title="Kích thước chữ (pt)"
           >
             {[10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24].map((s) => (
@@ -219,7 +225,7 @@ function MathFormattingGroup({
             onClick={onToggleBold}
             className={`w-[26px] h-[26px] flex items-center justify-center rounded-[3px] border transition cursor-pointer ${
               isBold
-                ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold'
+                ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold'
                 : 'border-[#E1DFDD] dark:border-slate-700 hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
             }`}
             title="In đậm (Bold)"
@@ -232,7 +238,7 @@ function MathFormattingGroup({
             onClick={onToggleItalic}
             className={`w-[26px] h-[26px] flex items-center justify-center rounded-[3px] border transition cursor-pointer ${
               isItalic
-                ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold'
+                ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold'
                 : 'border-[#E1DFDD] dark:border-slate-700 hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
             }`}
             title="In nghiêng (Italic - Chuẩn biến số x, y, A, B)"
@@ -246,12 +252,12 @@ function MathFormattingGroup({
               onClick={onToggleGrid}
               className={`h-[26px] px-2 rounded-[3px] text-xs border font-medium transition cursor-pointer flex items-center gap-1 ${
                 showGrid
-                  ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                  ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC]'
                   : 'border-[#E1DFDD] dark:border-slate-700 hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
               }`}
               title="Bật/Tắt hiển thị lưới tọa độ Oxy"
             >
-              <Grid size={13} className="text-[#0F6CBD]" />
+              <Grid size={13} className="text-[#0066CC]" />
               <span>{gridLabel}</span>
             </button>
           )}
@@ -276,6 +282,7 @@ export default function RibbonCommandPanel({
   onCopyWord,
   onDownloadPng,
   onDownloadSvg,
+  onDownloadDocx,
   onSelectTemplate,
   onRibbonAction,
   graphSubTab = 'graph',
@@ -394,7 +401,7 @@ export default function RibbonCommandPanel({
                   }}
                   className={`p-1 rounded-[3px] border transition cursor-pointer ${
                     doc.typography.isBold
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                      ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC]'
                       : 'border-transparent hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
                   }`}
                   title="In đậm (Bold)"
@@ -406,7 +413,7 @@ export default function RibbonCommandPanel({
                   onClick={() => updateTypo('isItalic', !doc.typography.isItalic)}
                   className={`p-1 rounded-[3px] border transition cursor-pointer ${
                     doc.typography.isItalic
-                      ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD]'
+                      ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC]'
                       : 'border-transparent hover:bg-[#EDEBE9] text-[#242424] dark:text-slate-200'
                   }`}
                   title="In nghiêng (Italic - chuẩn biến số x, y, A, B)"
@@ -512,6 +519,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -528,7 +536,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_subtab', subtab: 'graph' })}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  graphSubTab === 'graph' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  graphSubTab === 'graph' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <TrendingUp size={20} className="mb-1 text-teal-600" />
@@ -540,10 +548,10 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_subtab', subtab: 'inequality' })}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  graphSubTab === 'inequality' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  graphSubTab === 'inequality' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
-                <Sliders size={20} className="mb-1 text-[#0F6CBD]" />
+                <Sliders size={20} className="mb-1 text-[#0066CC]" />
                 <span className="text-[11px] leading-tight">Miền nghiệm BPT</span>
                 <span className="text-[9px] text-[#605E5C]">BPT bậc 1 (L10)</span>
               </button>
@@ -552,7 +560,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_subtab', subtab: 'number_line' })}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  graphSubTab === 'number_line' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  graphSubTab === 'number_line' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <Minus size={20} className="mb-1 text-indigo-600" />
@@ -613,6 +621,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -629,7 +638,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_bbt_mode', mode: 'auto' })}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  bbtMasterMode === 'auto' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  bbtMasterMode === 'auto' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <Sparkles size={20} className="mb-1 text-teal-600" />
@@ -641,10 +650,10 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_bbt_mode', mode: 'variation' })}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  bbtMasterMode === 'variation' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  bbtMasterMode === 'variation' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
-                <TableIcon size={20} className="mb-1 text-[#0F6CBD]" />
+                <TableIcon size={20} className="mb-1 text-[#0066CC]" />
                 <span className="text-[11px] leading-tight">BBT Tùy biến</span>
                 <span className="text-[9px] text-[#605E5C]">Thêm cột/dòng tự do</span>
               </button>
@@ -653,7 +662,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'switch_bbt_mode', mode: 'sign_chart' })}
                 className={`h-[64px] px-2 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  bbtMasterMode === 'sign_chart' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  bbtMasterMode === 'sign_chart' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <CheckSquare size={20} className="mb-1 text-amber-600" />
@@ -708,6 +717,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -742,11 +752,11 @@ export default function RibbonCommandPanel({
                     type="button"
                     onClick={() => onRibbonAction?.({ type: 'gsp_select_tool', tool: t.id })}
                     className={`h-[64px] min-w-[42px] px-1.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                      isActive ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                      isActive ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                     }`}
                     title={t.label}
                   >
-                    <IconComp size={18} className={`mb-1 ${isActive ? 'text-[#0F6CBD]' : 'text-slate-600'}`} />
+                    <IconComp size={18} className={`mb-1 ${isActive ? 'text-[#0066CC]' : 'text-slate-600'}`} />
                     <span className="text-[10px] leading-tight">{t.label}</span>
                   </button>
                 );
@@ -791,11 +801,11 @@ export default function RibbonCommandPanel({
               <button
                 type="button"
                 onClick={() => onRibbonAction?.({ type: 'gsp_open_oxyz_modal', tab: 'oxyz' })}
-                className="h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border border-transparent hover:bg-[#EFF6FC] hover:border-[#0F6CBD]/30 transition cursor-pointer text-center"
+                className="h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border border-transparent hover:bg-[#EFF6FC] hover:border-[#0066CC]/30 transition cursor-pointer text-center"
                 title="Mở trình dựng Hệ trục tọa độ Oxyz & Bài toán thực tế"
               >
-                <Box size={20} className="mb-1 text-[#0F6CBD]" />
-                <span className="text-[10px] leading-tight font-semibold text-[#0F6CBD]">Dựng Oxyz</span>
+                <Box size={20} className="mb-1 text-[#0066CC]" />
+                <span className="text-[10px] leading-tight font-semibold text-[#0066CC]">Dựng Oxyz</span>
               </button>
 
               <button
@@ -845,7 +855,7 @@ export default function RibbonCommandPanel({
                     className="h-[26px] px-2 rounded-[3px] text-xs border border-[#E1DFDD] hover:bg-[#EDEBE9] font-medium transition cursor-pointer flex items-center gap-1"
                     title="Chuyển đổi nét liền và nét đứt (khuất)"
                   >
-                    <span className="font-mono font-bold text-[#0F6CBD]">┅/─</span>
+                    <span className="font-mono font-bold text-[#0066CC]">┅/─</span>
                     <span>Đổi nét</span>
                   </button>
                   <button
@@ -870,6 +880,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -915,7 +926,7 @@ export default function RibbonCommandPanel({
                     className="h-[26px] px-2 rounded-[3px] text-xs border border-[#E1DFDD] hover:bg-[#EDEBE9] font-medium transition cursor-pointer flex items-center gap-1"
                     title="Đường tròn lượng giác Oxy"
                   >
-                    <Compass size={13} className="text-[#0F6CBD]" />
+                    <Compass size={13} className="text-[#0066CC]" />
                     <span>Đường tròn Oxy</span>
                   </button>
                   <button
@@ -1050,6 +1061,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -1066,7 +1078,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onSetStatsTool?.('statistics')}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  statsTool === 'statistics' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  statsTool === 'statistics' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <BarChart2 size={20} className="mb-1 text-teal-600" />
@@ -1078,10 +1090,10 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onSetStatsTool?.('tree')}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  statsTool === 'tree' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  statsTool === 'tree' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
-                <GitFork size={20} className="mb-1 text-[#0F6CBD]" />
+                <GitFork size={20} className="mb-1 text-[#0066CC]" />
                 <span className="text-[11px] leading-tight">Cây Xác suất</span>
                 <span className="text-[9px] text-[#605E5C]">Định lý Bayes (L12)</span>
               </button>
@@ -1090,7 +1102,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onSetStatsTool?.('prob_tree_latex')}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  statsTool === 'prob_tree_latex' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  statsTool === 'prob_tree_latex' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <GitBranch size={20} className="mb-1 text-emerald-600" />
@@ -1102,7 +1114,7 @@ export default function RibbonCommandPanel({
                 type="button"
                 onClick={() => onSetStatsTool?.('analysis_tree')}
                 className={`h-[64px] px-2.5 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
-                  statsTool === 'analysis_tree' ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
+                  statsTool === 'analysis_tree' ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold' : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
               >
                 <Workflow size={20} className="mb-1 text-sky-600" />
@@ -1192,6 +1204,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -1208,7 +1221,7 @@ export default function RibbonCommandPanel({
                 onClick={() => onSetSpace3dTool?.('geogebra')}
                 className={`h-[64px] px-3 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
                   space3dTool === 'geogebra'
-                    ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold'
+                    ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold'
                     : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
                 title="GeoGebra 3D AI & Khối tròn xoay"
@@ -1223,12 +1236,12 @@ export default function RibbonCommandPanel({
                 onClick={() => onSetSpace3dTool?.('simulation')}
                 className={`h-[64px] px-3 flex flex-col items-center justify-center rounded-[4px] border transition cursor-pointer text-center ${
                   space3dTool === 'simulation'
-                    ? 'bg-[#EFF6FC] text-[#0F6CBD] border-[#0F6CBD] font-bold'
+                    ? 'bg-[#EFF6FC] text-[#0066CC] border-[#0066CC] font-bold'
                     : 'border-transparent hover:bg-[#EDEBE9] text-[#242424]'
                 }`}
                 title="Mô phỏng tương tác HTML5 Canvas & p5.js"
               >
-                <MonitorPlay size={20} className="mb-1 text-[#0F6CBD]" />
+                <MonitorPlay size={20} className="mb-1 text-[#0066CC]" />
                 <span className="text-[11px] leading-tight">Mô phỏng Tương tác</span>
                 <span className="text-[9px] text-[#605E5C]">HTML5 / p5.js</span>
               </button>
@@ -1242,6 +1255,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}
@@ -1258,7 +1272,7 @@ export default function RibbonCommandPanel({
                 onClick={() => onUpdateDoc(p => ({ ...p, typography: { ...p.typography, isBold: !p.typography.isBold } }))}
                 className="h-[64px] px-3 flex flex-col items-center justify-center rounded-[4px] border border-[#E1DFDD] hover:bg-[#EDEBE9] text-[#242424] cursor-pointer"
               >
-                <Bold size={18} className="text-[#0F6CBD] mb-1" />
+                <Bold size={18} className="text-[#0066CC] mb-1" />
                 <span className="text-xs font-medium">In đậm nhãn</span>
               </button>
               <button
@@ -1266,7 +1280,7 @@ export default function RibbonCommandPanel({
                 onClick={() => onUpdateDoc(p => ({ ...p, typography: { ...p.typography, isItalic: !p.typography.isItalic } }))}
                 className="h-[64px] px-3 flex flex-col items-center justify-center rounded-[4px] border border-[#E1DFDD] hover:bg-[#EDEBE9] text-[#242424] cursor-pointer"
               >
-                <Italic size={18} className="text-[#0F6CBD] mb-1" />
+                <Italic size={18} className="text-[#0066CC] mb-1" />
                 <span className="text-xs font-medium">In nghiêng x, y</span>
               </button>
             </div>
@@ -1280,6 +1294,7 @@ export default function RibbonCommandPanel({
             onCopyWord={onCopyWord}
             onDownloadPng={onDownloadPng}
             onDownloadSvg={onDownloadSvg}
+            onDownloadDocx={onDownloadDocx}
           />
         </div>
       )}

@@ -42,11 +42,13 @@ import {
 import {
   DEFAULT_GEMINI_MODELS,
   discoverDirectModels,
+  fetchWithRetry,
   formatFriendlyGeminiError,
   INVALID_LEGACY_MODELS,
   isFreeTierUnavailableError,
   isQuotaError,
   readStoredApiKeys,
+  splitTextIntoChunks,
   STORAGE_KEYS_ID,
   STORAGE_MODEL_ID,
 } from '../utils/geminiClientHelpers';
@@ -132,6 +134,7 @@ export default function AiAssistantPanel({
 
   const [prompt, setPrompt] = useState<string>('');
   const [formulaMode, setFormulaMode] = useState<WordFormulaMode>('omml');
+  const [fontSizePt, setFontSizePt] = useState<12 | 13>(12);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [underlineCorrect, setUnderlineCorrect] = useState<boolean>(true);
   const [autoDrawGraphs, setAutoDrawGraphs] = useState<boolean>(true);
@@ -371,7 +374,7 @@ export default function AiAssistantPanel({
         `    - Dạng hình chữ nhật nội tiếp (biết bề rộng cổng $AB$ và kích thước giàn giáo/khung cửa $CD, h$, hỏi chiều cao cổng hoặc chiều cao khung): \`[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]\` (hoặc nếu cho chiều cao cổng $H=4.5$ và bề rộng $CD=3$, hỏi chiều cao khung thì ghi \`height=4.5 | innerWidth=3 | innerHeight=?\`).\n` +
         `    - Dạng cho điểm đo trên vòm cách chân cổng 1 đoạn $d$ và cao $h_M$: \`[VẼ_CỔNG_PARABOL: width=8 | height=? | pointDist=1 | pointHeight=3 | labels=A,B,M | unit=m]\`.\n` +
         `    - CHÚ Ý DIỄN ĐẠT TOÁN HỌC CHUẨN: Nếu giàn giáo/khung cửa có bề rộng $CD > 0$, hai góc trên của giàn giáo tiếp xúc với hai bên nhánh parabol thì PHẢI viết "hai đỉnh/góc trên của giàn giáo vừa chạm vào thành cổng parabol" (TUYỆT ĐỐI KHÔNG viết "vừa vặn chạm đỉnh của parabol" vì đỉnh parabol là điểm cao nhất duy nhất ở chính giữa $x=0$).` +
-        `\n  + Nếu câu hỏi là Hình học phẳng hoặc không gian khác (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG BẮT BUỘC:\n     - CHỈ dùng màu đen trắng chuẩn đề thi (\`#111827\` / \`#000000\`, nền trắng, KHÔNG tô chấm đỏ/xanh lòe loẹt). Nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất \`stroke-dasharray="5,4"\`, tên đỉnh \`<text>\` cỡ 14px màu \`#111827\` đặt lệch ra ngoài ít nhất 10px, không đè lên nét vẽ hay đè lên nhau.\n     - LƯU Ý ĐƯỜNG CONG BÉZIER BẬC 2 (\`M x1 y1 Q x0 yc x2 y2\`): Đỉnh thực của đường cong ở tại \`y_đỉnh = (y1 + yc) / 2\`, KHÔNG PHẢI \`yc\`; muốn đỉnh nằm tại \`y_I\` thì PHẢI đặt \`yc = 2*y_I - y1\` để đường cong đi qua đúng điểm đỉnh đã chấm.\n     - TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến: không bao giờ để 3 điểm không thẳng hàng bị vẽ gần thẳng hàng trên hình chiếu 2D (vd: trong hình chóp S.ABCD tuyệt đối không để S, A, B hay S, C, D thẳng hàng khiến SA trùng SB hoặc trung điểm M của SB đè lên A). Phải chọn góc nhìn phối cảnh 3D chuẩn tách biệt mọi cạnh bên, ví dụ đáy hình bình hành A(95,120), D(275,120), B(45,190), C(225,190) và đỉnh S(135,28). Với tam giác thường không vẽ thành tam giác cân/vuông/đều nếu đề không cho.\n     - TÍNH TOÁN CHÍNH XÁC TỌA ĐỘ TOÁN HỌC cho trung điểm M=(S+B)/2, trọng tâm, giao điểm, đường song song/vuông góc trước khi xuất tọa độ SVG, không ước lượng bừa.)`
+        `\n  + Nếu câu hỏi là Hình học phẳng hoặc không gian khác (hình chóp S.ABCD, lăng trụ, hình hộp, tam giác, đường tròn, v.v.), BẮT BUỘC tự vẽ hình minh họa chuẩn mực bằng khối SVG trên nền trắng đặt trong thẻ riêng ngay dưới phần dẫn đề bài:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (Yêu cầu SVG BẮT BUỘC:\n     - CHỈ dùng màu đen trắng chuẩn đề thi (\`#111827\` / \`#000000\`, nền trắng \`#FFFFFF\` hoặc trong suốt, KHÔNG tô chấm đỏ/xanh lòe loẹt). Nét liền chính \`stroke="#111827" stroke-width="1.8" fill="none"\`, nét khuất BẮT BUỘC dùng \`stroke-dasharray="4 4"\`.\n     - BẮT BUỘC có đầy đủ thẻ \`<text>\` ghi rõ tên tất cả các đỉnh (ví dụ: S, A, B, C, D...) cỡ 14px màu \`#111827\` đặt lệch ra ngoài ít nhất 10px không đè lên nét vẽ hay đè lên nhau, và vẽ ký hiệu góc vuông (\`<path>\` ô vuông nhỏ) tại các vị trí vuông góc (như $SA \\perp (ABCD)$, $AB \\perp BC$...).\n     - LƯU Ý ĐƯỜNG CONG BÉZIER BẬC 2 (\`M x1 y1 Q x0 yc x2 y2\`): Đỉnh thực của đường cong ở tại \`y_đỉnh = (y1 + yc) / 2\`, KHÔNG PHẢI \`yc\`; muốn đỉnh nằm tại \`y_I\` thì PHẢI đặt \`yc = 2*y_I - y1\` để đường cong đi qua đúng điểm đỉnh đã chấm.\n     - TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến: không bao giờ để 3 điểm không thẳng hàng bị vẽ gần thẳng hàng trên hình chiếu 2D (vd: trong hình chóp S.ABCD tuyệt đối không để S, A, B hay S, C, D thẳng hàng khiến SA trùng SB hoặc trung điểm M của SB đè lên A). Phải chọn góc nhìn phối cảnh 3D chuẩn tách biệt mọi cạnh bên, ví dụ đáy hình bình hành A(95,120), D(275,120), B(45,190), C(225,190) và đỉnh S(135,28). Với tam giác thường không vẽ thành tam giác cân/vuông/đều nếu đề không cho.\n     - TÍNH TOÁN CHÍNH XÁC TỌA ĐỘ TOÁN HỌC cho trung điểm M=(S+B)/2, trọng tâm, giao điểm, đường song song/vuông góc trước khi xuất tọa độ SVG, không ước lượng bừa.)`
       : '';
 
     let formatInstruction = '';
@@ -524,6 +527,7 @@ export default function AiAssistantPanel({
       '  + Mức độ Vận dụng: bài toán tổng hợp, chứa tham số hoặc gắn thực tế, cần phân tích và kết hợp nhiều kiến thức.',
       '  + Nếu yêu cầu "hai chia bậc nhất" / "bậc hai chia bậc nhất" / "bậc 2/1" / "hàm 2/1": BẮT BUỘC dùng hàm phân thức bậc 2 trên bậc 1 dạng $y = \\frac{ax^2+bx+c}{dx+e}$ (với $a \\neq 0, d \\neq 0$, tử không chia hết cho mẫu, vd: $\\frac{x^2-2x+2}{x-1}$ hoặc $\\frac{x^2+2x}{x+1}$). TUYỆT ĐỐI KHÔNG dùng hàm bậc 1 trên bậc 1 $\\frac{ax+b}{cx+d}$.',
       '  + Nếu yêu cầu "hỏi phương trình hàm số" / "tìm hàm số" / "nhận dạng đồ thị": Đề bài PHẢI hỏi xác định công thức hàm số từ đồ thị (ví dụ: "Đường cong trong hình bên là đồ thị của hàm số nào dưới đây?"), KHÔNG ghi sẵn công thức tổng quát kiểu $y = \\frac{ax+b}{cx+d}$ rồi hỏi "Mệnh đề nào dưới đây đúng?". Các phương án A, B, C, D phải là 4 phương trình hàm số cụ thể cùng dạng, trong đó đúng 1 đáp án trùng khớp chính xác với biểu thức trong thẻ [VẼ_ĐỒ_THỊ: ...].',
+      '- CHUẨN THUẬT NGỮ HÌNH HỌC KHÔNG GIAN LỚP 11 (SGK Kết nối tri thức với cuộc sống): Đối với các bài toán hình học không gian tổng hợp (tính góc, khoảng cách, thể tích khối chóp/lăng trụ), TUYỆT ĐỐI KHÔNG thêm cụm từ "Trong không gian với hệ tọa độ Oxyz" vào đầu đề bài (chỉ dùng Oxyz cho bài toán tọa độ lớp 12). Thay vào đó viết đúng chuẩn: "Cho hình chóp $S.ABCD$..." hoặc "Cho hình lăng trụ...".',
       '- Đảm bảo đáp số chính xác 100%.',
       formatInstruction,
       chapterDistributionRule,
@@ -532,7 +536,13 @@ export default function AiAssistantPanel({
       AI_EXAM_STRICT_VERIFICATION_PROMPT,
       (() => {
         const effectiveRef = selectRelevantLessonText(refPages, refText, prompt);
-        return effectiveRef ? `\nNội dung tệp tham khảo:\n${effectiveRef}` : '';
+        if (!effectiveRef) return '';
+        const chunks = splitTextIntoChunks(effectiveRef, 12000);
+        const boundedRef =
+          chunks.length <= 2
+            ? chunks.join('\n\n')
+            : `${chunks[0]}\n\n[...Đã chia nhỏ tài liệu dài (${chunks.length} phần) để đảm bảo xử lý ổn định...]\n\n${chunks[chunks.length - 1]}`;
+        return `\nNội dung tệp tham khảo:\n${boundedRef}`;
       })(),
       prompt.trim()
         ? `\nCâu hỏi gốc / Yêu cầu BẮT BUỘC của giáo viên (PHẢI TUÂN THỦ TUYỆT ĐỐI 100%, phân bổ đều câu hỏi qua TẤT CẢ các chương/chủ đề đã nêu, không được bỏ sót chương nào và phải hoàn thành đầy đủ đến câu cuối cùng):\n${prompt.trim()}`
@@ -582,7 +592,7 @@ export default function AiAssistantPanel({
       new Set([cachedModel, ...DEFAULT_GEMINI_MODELS].filter(Boolean))
     );
     const isHeavyTask = taskGroup === 'full_exam' || taskGroup === 'worksheet';
-    const maxOutputTokens = isHeavyTask ? 16384 : 4096;
+    const maxOutputTokens = isHeavyTask ? 16384 : 8192;
     const perReqTimeoutMs = isHeavyTask ? 150000 : 45000;
     const deadModels = new Set<string>();
     const deadKeys = new Set<string>();
@@ -595,24 +605,24 @@ export default function AiAssistantPanel({
         const attemptConfigs: Record<string, any>[] = supportsThinking
           ? [
               {
-                temperature: 0.3,
+                temperature: 0.15,
                 maxOutputTokens,
                 responseMimeType: 'application/json',
                 responseSchema: AI_EXAM_RESPONSE_JSON_SCHEMA,
                 thinkingConfig: { thinkingBudget: 0 },
               },
               {
-                temperature: 0.3,
+                temperature: 0.15,
                 maxOutputTokens,
                 responseMimeType: 'application/json',
                 thinkingConfig: { thinkingBudget: 0 },
               },
-              { temperature: 0.3, maxOutputTokens, responseMimeType: 'application/json' },
-              { temperature: 0.3, maxOutputTokens },
+              { temperature: 0.15, maxOutputTokens, responseMimeType: 'application/json' },
+              { temperature: 0.15, maxOutputTokens },
             ]
           : [
-              { temperature: 0.3, maxOutputTokens, responseMimeType: 'application/json' },
-              { temperature: 0.3, maxOutputTokens },
+              { temperature: 0.15, maxOutputTokens, responseMimeType: 'application/json' },
+              { temperature: 0.15, maxOutputTokens },
             ];
 
         for (const genConfig of attemptConfigs) {
@@ -620,7 +630,7 @@ export default function AiAssistantPanel({
           const reqTimer = setTimeout(() => reqController.abort(), perReqTimeoutMs);
           try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-            const r = await fetch(url, {
+            const r = await fetchWithRetry(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: reqController.signal,
@@ -790,7 +800,7 @@ export default function AiAssistantPanel({
       : [];
 
     try {
-      const res = await fetch('/api/gemini', {
+      const res = await fetchWithRetry('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -800,8 +810,8 @@ export default function AiAssistantPanel({
           apiKey: !directQuotaErr && apiKeysText.trim() ? apiKeysText.trim() : undefined,
           imageBase64: imagesForServer[0] || undefined,
           imagesBase64: imagesForServer.length > 0 ? imagesForServer : undefined,
-          temperature: 0.3,
-          maxOutputTokens: isHeavyTask ? 16384 : 4096,
+          temperature: 0.15,
+          maxOutputTokens: isHeavyTask ? 16384 : 8192,
           responseMimeType: 'application/json',
           responseSchema: AI_EXAM_RESPONSE_JSON_SCHEMA,
         }),
@@ -855,6 +865,7 @@ export default function AiAssistantPanel({
         underlineCorrect,
         autoDrawGraphs,
         widthCm: widthCm || 7,
+        fontSizePt,
         transformText: formulaMode === 'unicode' ? convertLatexToUnicode : undefined,
         renderVisualBlob:
           renderVisualBlob ??
@@ -886,14 +897,13 @@ export default function AiAssistantPanel({
     if (!resultText.trim()) return;
     setIsExportingDocx(true);
     try {
-      // Quy tắc xuất .docx: luôn xuất công thức chuẩn Word Equation (OMML), không xuất text thô dính ký hiệu $
-      const docxFormulaMode: WordFormulaMode =
-        formulaMode === 'latex' ? 'omml' : formulaMode;
+      const docxFormulaMode: WordFormulaMode = formulaMode;
       const blob = await exportExamToDocxBlob(resultText, {
         formulaMode: docxFormulaMode,
         underlineCorrect,
         autoDrawGraphs,
         widthCm: widthCm || 7,
+        fontSizePt,
         renderVisualBlob:
           renderVisualBlob ??
           (async (kind, expr) => {
@@ -961,7 +971,7 @@ export default function AiAssistantPanel({
               <button
                 type="button"
                 onClick={handlePasteClipboard}
-                className="px-2 py-1 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
+                className="px-2 py-1 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0066CC] flex items-center gap-1"
                 title="Dán ảnh chụp câu hỏi hoặc văn bản từ Clipboard"
               >
                 <ClipboardPaste className="w-3 h-3" />
@@ -998,7 +1008,7 @@ export default function AiAssistantPanel({
                 href="https://aistudio.google.com/app/apikey"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0d7377] hover:underline"
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066CC] hover:underline"
               >
                 <span>Lấy Key</span>
                 <ExternalLink className="w-2.5 h-2.5" />
@@ -1009,13 +1019,13 @@ export default function AiAssistantPanel({
               onChange={(e) => handleSaveApiKeys(e.target.value)}
               rows={2}
               placeholder="AIzaSy..."
-              className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-mono focus:outline-none focus:border-[#0d7377]"
+              className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-mono focus:outline-none focus:border-[#0066CC]"
             />
           </div>
         )}
 
         {lockedTaskGroup === 'worksheet' && (
-          <div className="px-2 py-1.5 rounded bg-teal-50/70 border border-teal-200/80 text-[10.5px] text-[#0d7377] leading-snug">
+          <div className="px-2 py-1.5 rounded bg-teal-50/70 border border-teal-200/80 text-[10.5px] text-[#0066CC] leading-snug">
             <b>Tạo Phiếu học tập (GDPT 2018):</b> Bấm <b>Tải bài học</b> (.doc, .docx, .pdf hoặc Ảnh) ở trên để AI tạo phiếu gồm <b>Kiến thức trọng tâm</b> &amp; <b>Ví dụ minh họa</b> cho HS từ trung bình yếu trở lên.
           </div>
         )}
@@ -1101,7 +1111,7 @@ export default function AiAssistantPanel({
                   type="checkbox"
                   checked={wsIncludeTheory}
                   onChange={(e) => setWsIncludeTheory(e.target.checked)}
-                  className="accent-[#0d7377]"
+                  className="accent-[#0066CC]"
                 />
                 <span>Tóm tắt lí thuyết</span>
               </label>
@@ -1110,7 +1120,7 @@ export default function AiAssistantPanel({
                   type="checkbox"
                   checked={wsIncludeCasio}
                   onChange={(e) => setWsIncludeCasio(e.target.checked)}
-                  className="accent-[#0d7377]"
+                  className="accent-[#0066CC]"
                 />
                 <span>Hướng dẫn CASIO</span>
               </label>
@@ -1131,7 +1141,7 @@ export default function AiAssistantPanel({
                     onChange={(e) =>
                       setWsLevels((prev) => ({ ...prev, [key]: e.target.checked }))
                     }
-                    className="accent-[#0d7377]"
+                    className="accent-[#0066CC]"
                   />
                   <span>{label}</span>
                 </label>
@@ -1176,7 +1186,7 @@ export default function AiAssistantPanel({
                 type="checkbox"
                 checked={includeSolution}
                 onChange={(e) => setIncludeSolution(e.target.checked)}
-                className="accent-[#0d7377]"
+                className="accent-[#0066CC]"
               />
               <span>Kèm lời giải</span>
             </label>
@@ -1188,7 +1198,7 @@ export default function AiAssistantPanel({
           <div className="p-1.5 rounded border border-slate-200 bg-slate-50 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 text-[10.5px] text-slate-700 truncate">
-                <b className="text-[#0d7377]">{refFileName || 'Tệp đính kèm'}</b>
+                <b className="text-[#0066CC]">{refFileName || 'Tệp đính kèm'}</b>
                 {refText ? ` • ${refText.length} ký tự` : ''}
                 {extractedImages.length > 0 ? ` • ${extractedImages.length} hình` : ''}
               </div>
@@ -1220,7 +1230,7 @@ export default function AiAssistantPanel({
               <button
                 type="button"
                 onClick={handleReadSelection}
-                className="flex items-center gap-1 text-[10px] font-semibold text-[#0d7377] hover:underline"
+                className="flex items-center gap-1 text-[10px] font-semibold text-[#0066CC] hover:underline"
               >
                 <ScanText className="w-3 h-3" />
                 <span>Lấy từ Word</span>
@@ -1238,7 +1248,7 @@ export default function AiAssistantPanel({
               }
             }}
             rows={4}
-            className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
+            className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0066CC]"
             placeholder={
               lockedTaskGroup === 'worksheet'
                 ? 'Nhập thêm yêu cầu cho phiếu học tập (VD: thêm 3 ví dụ cơ bản, có chỗ trống cho học sinh điền)...'
@@ -1265,7 +1275,7 @@ export default function AiAssistantPanel({
                       );
                     }
                   }}
-                  className="px-1.5 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0d7377] font-semibold transition-colors"
+                  className="px-1.5 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0066CC] font-semibold transition-colors"
                   title={`Chèn mức độ ${lvl} vào yêu cầu`}
                 >
                   {lvl}
@@ -1300,7 +1310,7 @@ export default function AiAssistantPanel({
               type="checkbox"
               checked={underlineCorrect}
               onChange={(e) => setUnderlineCorrect(e.target.checked)}
-              className="accent-[#0d7377]"
+              className="accent-[#0066CC]"
             />
             <span>Gạch chân ĐA</span>
           </label>
@@ -1310,7 +1320,7 @@ export default function AiAssistantPanel({
               type="checkbox"
               checked={autoDrawGraphs}
               onChange={(e) => setAutoDrawGraphs(e.target.checked)}
-              className="accent-[#0d7377]"
+              className="accent-[#0066CC]"
             />
             <span>Tự vẽ hình</span>
           </label>
@@ -1323,21 +1333,32 @@ export default function AiAssistantPanel({
               type="checkbox"
               checked={briefSolution}
               onChange={(e) => setBriefSolution(e.target.checked)}
-              className="accent-[#0d7377]"
+              className="accent-[#0066CC]"
             />
             <span>Giải ngắn gọn</span>
           </label>
 
-          <select
-            value={formulaMode}
-            onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
-            className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium"
-            title="Định dạng công thức"
-          >
-            <option value="omml">Equation Word (Tự động)</option>
-            <option value="latex">LaTeX (MathType Alt+\)</option>
-            <option value="unicode">Unicode</option>
-          </select>
+          <div className="flex items-center gap-1">
+            <select
+              value={formulaMode}
+              onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
+              className="px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium"
+              title="Định dạng công thức"
+            >
+              <option value="omml">Equation Word (Tự động)</option>
+              <option value="latex">LaTeX (MathType Alt+\)</option>
+              <option value="unicode">Unicode</option>
+            </select>
+            <select
+              value={fontSizePt}
+              onChange={(e) => setFontSizePt(Number(e.target.value) === 13 ? 13 : 12)}
+              className="px-1 py-0.5 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium"
+              title="Cỡ chữ Times New Roman khi xuất Word"
+            >
+              <option value={12}>12pt</option>
+              <option value={13}>13pt</option>
+            </select>
+          </div>
         </div>
 
         {/* Nút gửi */}
@@ -1346,7 +1367,7 @@ export default function AiAssistantPanel({
             type="button"
             onClick={handleGenerate}
             disabled={isGenerating}
-            className="flex-1 py-2 px-3 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+            className="flex-1 py-2 px-3 rounded-md bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
           >
             {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
             <span>{isGenerating ? 'Đang xử lý...' : 'Gửi cho AI'}</span>
@@ -1387,7 +1408,7 @@ export default function AiAssistantPanel({
                   href="https://aistudio.google.com/app/apikey"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0d7377] font-semibold"
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0066CC] font-semibold"
                 >
                   <span>Lấy API Key miễn phí</span>
                   <ExternalLink className="w-2.5 h-2.5" />
@@ -1440,7 +1461,7 @@ export default function AiAssistantPanel({
       {resultText && (
         <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="flex items-center gap-1 font-bold text-[11px] text-[#0d7377]">
+            <span className="flex items-center gap-1 font-bold text-[11px] text-[#0066CC]">
               <Sparkles className="w-3.5 h-3.5" />
               <span>Kết quả AI</span>
             </span>
@@ -1450,7 +1471,7 @@ export default function AiAssistantPanel({
                 onClick={() => setResultViewMode('preview')}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
                   resultViewMode === 'preview'
-                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    ? 'bg-[#0066CC] text-white border-[#0066CC]'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -1462,7 +1483,7 @@ export default function AiAssistantPanel({
                 onClick={() => setResultViewMode('raw')}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
                   resultViewMode === 'raw'
-                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    ? 'bg-[#0066CC] text-white border-[#0066CC]'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -1515,7 +1536,7 @@ export default function AiAssistantPanel({
               value={resultText}
               onChange={(e) => setResultText(e.target.value)}
               rows={8}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0066CC]"
             />
           )}
 
@@ -1523,7 +1544,7 @@ export default function AiAssistantPanel({
           {renderedFigures.length > 0 && (
             <div className="space-y-1.5 pt-1 border-t border-slate-100">
               <div className="flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
-                <ImageIcon className="w-3.5 h-3.5 text-[#0d7377]" />
+                <ImageIcon className="w-3.5 h-3.5 text-[#0066CC]" />
                 <span>Hình minh họa tự động ({renderedFigures.length} hình - 300 DPI):</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1578,7 +1599,7 @@ export default function AiAssistantPanel({
               onClick={handleDownloadDocx}
               disabled={isExportingDocx}
               title="Tải file Word (.docx) chứa trực tiếp công thức đã chọn"
-              className="px-2.5 py-2 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
+              className="px-2.5 py-2 rounded-md bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
             >
               {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               <span>Tải .docx</span>

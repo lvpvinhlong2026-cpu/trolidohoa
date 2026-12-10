@@ -107,9 +107,10 @@ export function convertLatexToUnicode(input: string): string {
   });
   out = out.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
   out = out
-    .replace(/\\leq?/g, '≤')
-    .replace(/\\geq?/g, '≥')
-    .replace(/\\neq?/g, '≠')
+    .replace(/\\left\b|\\right\b/g, '')
+    .replace(/\\leq?\b/g, '≤')
+    .replace(/\\geq?\b/g, '≥')
+    .replace(/\\neq?\b/g, '≠')
     .replace(/\\approx/g, '≈')
     .replace(/\\infty/g, '∞')
     .replace(/\\pi/g, 'π')
@@ -136,8 +137,7 @@ export function convertLatexToUnicode(input: string): string {
     .replace(/\\mathbb\{R\}/g, 'ℝ')
     .replace(/\\mathbb\{N\}/g, 'ℕ')
     .replace(/\\mathbb\{Z\}/g, 'ℤ')
-    .replace(/\\mathbb\{Q\}/g, 'ℚ')
-    .replace(/\\left|\\right/g, '');
+    .replace(/\\mathbb\{Q\}/g, 'ℚ');
 
   // Số mũ x^{2} hoặc x^2
   out = out.replace(/\^\{([^{}]+)\}/g, (_m, exp) => toSuperscript(exp));

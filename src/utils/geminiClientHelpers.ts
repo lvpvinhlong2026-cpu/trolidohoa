@@ -144,3 +144,84 @@ export async function discoverDirectModels(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Gọi fetch với cơ chế tự động thử lại tối đa 3 lần (Exponential Backoff)
+ * khi gặp lỗi nghẽn mạng hoặc quá tải (HTTP 429 / 503).
+ */
+export async function fetchWithRetry(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  maxRetries = 3,
+  baseDelayMs = 1000
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (init.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      const res = await fetch(input, init);
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        const waitMs = baseDelayMs * Math.pow(2, attempt);
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, waitMs);
+          init.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(t);
+              reject(new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true }
+          );
+        });
+        continue;
+      }
+      return res;
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || init.signal?.aborted) {
+        throw err;
+      }
+      lastError = err;
+      if (attempt < maxRetries) {
+        const waitMs = baseDelayMs * Math.pow(2, attempt);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Không thể kết nối tới máy chủ AI.');
+}
+
+/**
+ * Chia nhỏ văn bản tài liệu dài thành các phần vừa ngưỡng xử lý của AI,
+ * cắt theo ranh giới đoạn văn để không làm gãy câu hỏi hay công thức.
+ */
+export function splitTextIntoChunks(text: string, maxChunkChars = 12000): string[] {
+  const normalized = text.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxChunkChars) return [normalized];
+
+  const paragraphs = normalized.split(/\n{2,}/);
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const para of paragraphs) {
+    if ((current ? current.length + 2 : 0) + para.length <= maxChunkChars) {
+      current = current ? `${current}\n\n${para}` : para;
+    } else {
+      if (current) chunks.push(current);
+      if (para.length <= maxChunkChars) {
+        current = para;
+      } else {
+        // Đoạn đơn lẻ quá dài: cắt theo dòng hoặc kích thước cố định
+        for (let i = 0; i < para.length; i += maxChunkChars) {
+          chunks.push(para.slice(i, i + maxChunkChars));
+        }
+        current = '';
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}

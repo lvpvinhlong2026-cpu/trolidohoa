@@ -5,6 +5,7 @@ import {
   renderPdfPageToCanvas,
 } from './pdfImageExtractor';
 import { renderParabolicArchAsset } from './aiVisualRenderer';
+import { insertDpiIntoPng } from './dpiUtils';
 
 export interface ExtractedLessonImage {
   id: string; // e.g. 'image_1', 'image_2'
@@ -677,6 +678,27 @@ export async function extractLessonFromFile(
   return { text, images: [] };
 }
 
+function applyUnsharpMask(imgData: ImageData, amount = 0.35): ImageData {
+  const { width: w, height: h, data: src } = imgData;
+  const copy = new Uint8ClampedArray(src);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const center = copy[idx + c];
+        const neighbors =
+          copy[((y - 1) * w + x) * 4 + c] +
+          copy[((y + 1) * w + x) * 4 + c] +
+          copy[(y * w + (x - 1)) * 4 + c] +
+          copy[(y * w + (x + 1)) * 4 + c];
+        const laplacian = center * 4 - neighbors;
+        src[idx + c] = Math.max(0, Math.min(255, Math.round(center + amount * laplacian)));
+      }
+    }
+  }
+  return imgData;
+}
+
 /**
  * Tự động tỉa bỏ khoảng trắng thừa, nền xám nhạt (watermark) và mảnh chữ dính sát mép trên/dưới
  * trên canvas đã cắt thô để hình vẽ gọn, cân đối và sạch sẽ.
@@ -770,10 +792,13 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
   const contentH = maxY - minY + 1;
   if (contentW < 12 || contentH < 12) return sourceCanvas;
 
-  const pad = Math.min(20, Math.max(8, Math.round(Math.min(contentW, contentH) * 0.03)));
+  const scale = contentW < 900 ? Math.min(3, Math.max(1, 900 / contentW)) : 1;
+  const targetW = Math.round(contentW * scale);
+  const targetH = Math.round(contentH * scale);
+  const pad = 24;
   const outCanvas = document.createElement('canvas');
-  outCanvas.width = contentW + pad * 2;
-  outCanvas.height = contentH + pad * 2;
+  outCanvas.width = targetW + pad * 2;
+  outCanvas.height = targetH + pad * 2;
   const outCtx = outCanvas.getContext('2d');
   if (!outCtx) return sourceCanvas;
 
@@ -781,7 +806,7 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
   outCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
   outCtx.imageSmoothingEnabled = true;
   outCtx.imageSmoothingQuality = 'high';
-  outCtx.drawImage(sourceCanvas, minX, minY, contentW, contentH, pad, pad, contentW, contentH);
+  outCtx.drawImage(sourceCanvas, minX, minY, contentW, contentH, pad, pad, targetW, targetH);
 
   // Giữ nguyên màu sắc & độ mượt anti-aliasing của nét vẽ/chữ, chỉ làm trắng tinh nền xám rất nhạt (>242)
   const outImgData = outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
@@ -810,6 +835,7 @@ function trimCroppedCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
       outPx[i + 3] = 255;
     }
   }
+  applyUnsharpMask(outImgData, 0.35);
   outCtx.putImageData(outImgData, 0, 0);
 
   return outCanvas;
@@ -854,11 +880,63 @@ export function cropImageByNormalizedBox(
       }
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
       const trimmedCanvas = trimCroppedCanvas(rawCanvas);
-      resolve(trimmedCanvas.toDataURL('image/png'));
+      trimmedCanvas.toBlob(async (blob) => {
+        if (!blob) {
+          resolve(trimmedCanvas.toDataURL('image/png'));
+          return;
+        }
+        try {
+          const buf = new Uint8Array(await blob.arrayBuffer());
+          const dpiBytes = insertDpiIntoPng(buf, 300);
+          const dpiBlob = new Blob([dpiBytes], { type: 'image/png' });
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === 'string' ? reader.result : trimmedCanvas.toDataURL('image/png'));
+          reader.onerror = () => resolve(trimmedCanvas.toDataURL('image/png'));
+          reader.readAsDataURL(dpiBlob);
+        } catch {
+          resolve(trimmedCanvas.toDataURL('image/png'));
+        }
+      }, 'image/png');
     };
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
+}
+
+export function sanitizeSvgForImg(svgRaw: string): { svg: string; width: number; height: number } | null {
+  let svg = svgRaw.trim();
+  const svgStart = svg.search(/<svg[\s>]/i);
+  if (svgStart < 0) return null;
+  svg = svg.slice(svgStart);
+
+  const vbMatch = svg.match(/viewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i);
+  const wMatch = svg.match(/\bwidth\s*=\s*["'](\d+(?:\.\d+)?)/i);
+  const hMatch = svg.match(/\bheight\s*=\s*["'](\d+(?:\.\d+)?)/i);
+  const width = vbMatch ? Number(vbMatch[1]) : wMatch ? Number(wMatch[1]) : 360;
+  const height = vbMatch ? Number(vbMatch[2]) : hMatch ? Number(hMatch[2]) : 240;
+
+  if (!/xmlns\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  // Đảm bảo có width/height tường minh trên thẻ <svg> để <img> trong WebView2 không bị naturalWidth=0
+  if (!/<svg[^>]*\bwidth\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg/i, `<svg width="${width}"`);
+  }
+  if (!/<svg[^>]*\bheight\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg/i, `<svg height="${height}"`);
+  }
+
+  // Escape ký tự &, <, > chưa mã hóa bên trong <text>...</text> và <tspan>...</tspan>
+  svg = svg
+    .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
+    .replace(/(<(?:text|tspan)\b[^>]*>)([\s\S]*?)(<\/(?:text|tspan)>)/gi, (_m, open, inner, close) => {
+      if (/<[a-zA-Z]/.test(inner)) return `${open}${inner}${close}`;
+      const safe = inner.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `${open}${safe}${close}`;
+    });
+
+  return { svg, width, height };
 }
 
 /**
@@ -867,29 +945,24 @@ export function cropImageByNormalizedBox(
 export function svgStringToPngDataUrl(svgRaw: string): Promise<string | null> {
   return new Promise((resolve) => {
     try {
-      let svg = svgRaw.trim();
-      if (!/<svg[\s>]/i.test(svg)) {
+      const prepared = sanitizeSvgForImg(svgRaw);
+      if (!prepared) {
         resolve(null);
         return;
       }
-      if (!/xmlns=/i.test(svg)) {
-        svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
-      }
+      const { svg, width: baseW, height: baseH } = prepared;
 
-      const vbMatch = svg.match(/viewBox\s*=\s*["']\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
-      const wMatch = svg.match(/\bwidth\s*=\s*["'](\d+(?:\.\d+)?)/i);
-      const hMatch = svg.match(/\bheight\s*=\s*["'](\d+(?:\.\d+)?)/i);
-      const baseW = vbMatch ? Number(vbMatch[1]) : wMatch ? Number(wMatch[1]) : 360;
-      const baseH = vbMatch ? Number(vbMatch[2]) : hMatch ? Number(hMatch[2]) : 240;
-
-      const scale = 2.5;
+      const scale = 3;
+      const pad = 24;
       const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
+        const drawW = Math.max(100, Math.round(baseW * scale));
+        const drawH = Math.max(80, Math.round(baseH * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = Math.max(100, Math.round(baseW * scale));
-        canvas.height = Math.max(80, Math.round(baseH * scale));
+        canvas.width = drawW + pad * 2;
+        canvas.height = drawH + pad * 2;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           URL.revokeObjectURL(url);
@@ -898,9 +971,26 @@ export function svgStringToPngDataUrl(svgRaw: string): Promise<string | null> {
         }
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, pad, pad, drawW, drawH);
         URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/png'));
+        canvas.toBlob(async (pngBlob) => {
+          if (!pngBlob) {
+            resolve(canvas.toDataURL('image/png'));
+            return;
+          }
+          try {
+            const buf = new Uint8Array(await pngBlob.arrayBuffer());
+            const dpiBytes = insertDpiIntoPng(buf, 300);
+            const dpiBlob = new Blob([dpiBytes], { type: 'image/png' });
+            const reader = new FileReader();
+            reader.onloadend = () =>
+              resolve(typeof reader.result === 'string' ? reader.result : canvas.toDataURL('image/png'));
+            reader.onerror = () => resolve(canvas.toDataURL('image/png'));
+            reader.readAsDataURL(dpiBlob);
+          } catch {
+            resolve(canvas.toDataURL('image/png'));
+          }
+        }, 'image/png');
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -925,7 +1015,7 @@ export async function resolveAiAutoCrops(
 
   // 1. Xử lý khối [VẼ_HÌNH: <svg>...</svg>] (nhiều dòng) trước
   let textWithSvgReplaced = rawText.replace(/\r\n/g, '\n');
-  const svgBlockRegex = /\[(?:VẼ_HÌNH|VE_HINH|DRAW_GEOMETRY|SVG)\s*:\s*([\s\S]*?<\/svg>)\s*\]/gi;
+  const svgBlockRegex = /\[(?:VẼ_HÌNH|VE_HINH|DRAW_GEOMETRY|SVG)\s*[:\]]\s*([\s\S]*?<\/svg>)\s*\]?/gi;
   const svgMatches = Array.from(textWithSvgReplaced.matchAll(svgBlockRegex));
   for (const match of svgMatches) {
     const pngUrl = await svgStringToPngDataUrl(match[1]);

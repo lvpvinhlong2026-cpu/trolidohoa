@@ -282,6 +282,50 @@ export default function App() {
     showToast('Đang tải vector SVG sắc nét...');
   };
 
+  const handleDownloadDocx = async () => {
+    const activeCanvas = document.querySelector('canvas') as HTMLCanvasElement | null;
+    if (!activeCanvas) {
+      showToast('Hãy mở tab có hình vẽ/đồ thị trước khi xuất file Word (.docx).');
+      return;
+    }
+    try {
+      const { cropCanvasWithMargin } = await import('./utils/wordAutoCropExport');
+      const { Document, Packer, Paragraph, ImageRun } = await import('docx');
+      const cropped = await cropCanvasWithMargin(activeCanvas, 24, 300);
+      const bytes = new Uint8Array(await cropped.blob.arrayBuffer());
+      const docFile = new Document({
+        sections: [
+          {
+            children: [
+              new Paragraph({
+                children: [
+                  new ImageRun({
+                    data: bytes,
+                    transformation: {
+                      width: Math.min(480, cropped.width),
+                      height: Math.round((Math.min(480, cropped.width) * cropped.height) / Math.max(1, cropped.width)),
+                    },
+                    type: 'png',
+                  }),
+                ],
+              }),
+            ],
+          },
+        ],
+      });
+      const docxBlob = await Packer.toBlob(docFile);
+      const url = URL.createObjectURL(docxBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `DoHoaToan_${activeTab}_300DPI.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('Đã xuất file Word (.docx) chứa ảnh 300 DPI chuẩn lề 24px!');
+    } catch {
+      showToast('Không thể xuất file Word (.docx) từ hình hiện tại.');
+    }
+  };
+
   // Thao tác Tệp (File Menu)
   const handleNewFile = () => {
     if (window.confirm('Thầy/Cô có muốn tạo mới bản vẽ? Dữ liệu hiện tại sẽ được làm mới.')) {
@@ -336,7 +380,7 @@ export default function App() {
       <header className="h-[38px] min-h-[38px] px-3 sm:px-4 bg-[#F3F2F1] dark:bg-slate-900 border-b border-[#E1DFDD] dark:border-slate-800 flex items-center justify-between select-none z-30">
         {/* Bên trái: Tên ứng dụng thanh lịch & Thông tin tác giả */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-5 h-5 rounded-[3px] bg-[#0F6CBD] text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
+          <div className="w-5 h-5 rounded-[3px] bg-[#0066CC] text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
             <Palette size={13} />
           </div>
           <div className="flex flex-col min-w-0 justify-center">
@@ -358,7 +402,7 @@ export default function App() {
             href="/word-addin.html"
             target="_blank"
             rel="noopener noreferrer"
-            className="h-[26px] px-2.5 rounded-full text-xs font-semibold bg-[#0d7377] hover:bg-[#0a5c5f] text-white shadow-2xs flex items-center gap-1 cursor-pointer transition-colors"
+            className="h-[26px] px-2.5 rounded-full text-xs font-semibold bg-[#0066CC] hover:bg-[#0052A3] text-white shadow-2xs flex items-center gap-1 cursor-pointer transition-colors"
             title="Mở giao diện Word Add-in & AI cân chỉnh theo mẫu"
           >
             <Sparkles size={12} />
@@ -372,7 +416,7 @@ export default function App() {
             className="h-[26px] px-2.5 rounded-full text-xs font-medium bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-[#E1DFDD] dark:border-slate-700 shadow-2xs flex items-center gap-1 cursor-pointer relative"
             title="Cài đặt & Cá nhân hóa"
           >
-            <Settings size={13} className="text-[#0F6CBD]" />
+            <Settings size={13} className="text-[#0066CC]" />
             <span className="hidden md:inline">Cài đặt</span>
           </button>
 
@@ -402,7 +446,7 @@ export default function App() {
           2. THANH RIBBON 2 TẦNG CỐ ĐỊNH Ở TRÊN CÙNG (TOP 2-TIER RIBBON)
           ===================================================================== */}
       <div className="sticky top-0 z-20 shadow-xs">
-        {/* TẦNG 1: RIBBON TAB BAR (36PX, NỀN #F3F2F1, GẠCH CHÂN XANH #0F6CBD DÀY 3PX) */}
+        {/* TẦNG 1: RIBBON TAB BAR (36PX, NỀN #F3F2F1, GẠCH CHÂN XANH #0066CC DÀY 3PX) */}
         <RibbonTabStrip
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -429,6 +473,7 @@ export default function App() {
             onCopyWord={handleCopyWord}
             onDownloadPng={handleDownloadPng}
             onDownloadSvg={handleDownloadSvg}
+            onDownloadDocx={handleDownloadDocx}
             onSelectTemplate={(cat, presetKey) => {
               if (cat === 'graph_2d') {
                 setActiveTab('graph_2d');
@@ -550,7 +595,7 @@ export default function App() {
               {/* 3.7 TAB FORMAT (CONTEXTUAL TAB) */}
               {activeTab === 'format' && (
                 <div className="p-8 text-center space-y-4 animate-fade-in">
-                  <div className="w-12 h-12 rounded-full bg-blue-100 text-[#0F6CBD] flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 rounded-full bg-blue-100 text-[#0066CC] flex items-center justify-center mx-auto">
                     <Palette size={24} />
                   </div>
                   <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
@@ -621,7 +666,7 @@ export default function App() {
         <div 
           role="alert"
           aria-live="polite"
-          className="fixed bottom-8 right-6 z-50 bg-[#0F6CBD] text-white px-4 py-2.5 rounded-[6px] shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 duration-150 border border-blue-400"
+          className="fixed bottom-8 right-6 z-50 bg-[#0066CC] text-white px-4 py-2.5 rounded-[6px] shadow-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 duration-150 border border-blue-400"
         >
           <Check size={16} className="text-white shrink-0" />
           <span>{toastMessage}</span>

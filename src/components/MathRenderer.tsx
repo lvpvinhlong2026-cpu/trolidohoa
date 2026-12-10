@@ -100,6 +100,34 @@ class LocalMathErrorBoundary extends Component<
   }
 }
 
+const SVG_BLOCK_SPLIT_RE = /(\[(?:VẼ_HÌNH|VE_HINH|DRAW_GEOMETRY|SVG)\s*[:\]]\s*<svg[\s\S]*?<\/svg>\s*\]?|<svg[\s\S]*?<\/svg>)/gi;
+
+function parseSafeSvgMarkup(rawSegment: string): string | null {
+  const m = rawSegment.match(/<svg[\s\S]*?<\/svg>/i);
+  if (!m) return null;
+  let svg = m[0].trim();
+  if (!/xmlns\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  svg = svg
+    .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
+    .replace(/(<(?:text|tspan)\b[^>]*>)([\s\S]*?)(<\/(?:text|tspan)>)/gi, (_all, open, inner, close) => {
+      if (/<[a-zA-Z]/.test(inner)) return `${open}${inner}${close}`;
+      return `${open}${inner.replace(/</g, '&lt;').replace(/>/g, '&gt;')}${close}`;
+    });
+
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const err = parsed.querySelector('parsererror');
+    const root = parsed.documentElement;
+    if (!err && root && root.nodeName.toLowerCase() === 'svg') {
+      root.setAttribute('style', 'max-width:100%;height:auto;background:#ffffff;display:block;margin:0 auto;');
+      return new XMLSerializer().serializeToString(root);
+    }
+  }
+  return svg;
+}
+
 export function MathRenderer({
   content,
   inline = true,
@@ -107,23 +135,28 @@ export function MathRenderer({
   imageMap,
   onOpenCrop,
 }: MathRendererProps) {
-  const processedContent = (content || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/\\\[/g, '$$$$')
-    .replace(/\\\]/g, '$$$$')
-    .replace(/\\\(/g, '$')
-    .replace(/\\\)/g, '$')
-    .replace(/\[(HÌNH|HINH|IMAGE)[_\s]+(\d+)\]/gi, '\n\n![Hình $2](image_$2)\n\n');
+  const rawSegments = (content || '').split(SVG_BLOCK_SPLIT_RE);
+
+  const normalizeMarkdownSegment = (seg: string) =>
+    seg
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/\\\[/g, '$$$$')
+      .replace(/\\\]/g, '$$$$')
+      .replace(/\\\(/g, '$')
+      .replace(/\\\)/g, '$')
+      .replace(/\[(HÌNH|HINH|IMAGE)[_\s]+(\d+)\]/gi, '\n\n![Hình $2](image_$2)\n\n');
 
   const ContainerTag = inline ? 'span' : 'div';
   const containerClass = inline
     ? `inline-math-container leading-relaxed break-words inline-block max-w-full overflow-x-auto align-baseline ${className}`.trim()
     : `block-math-container my-3 overflow-x-auto max-w-full p-4 bg-slate-50 rounded-lg border border-slate-100 dark:bg-slate-800 dark:border-slate-700 font-sans ${className}`.trim();
 
-  return (
-    <ContainerTag className={containerClass}>
-      <React.Fragment key={processedContent}>
-        <LocalMathErrorBoundary fallbackText={content || ''}>
+  const renderMarkdownBlock = (mdText: string, keyIdx: number) => {
+    const processedContent = normalizeMarkdownSegment(mdText);
+    if (!processedContent.trim()) return null;
+    return (
+      <React.Fragment key={`md-${keyIdx}-${processedContent.length}`}>
+        <LocalMathErrorBoundary fallbackText={mdText}>
         <ReactMarkdown
           remarkPlugins={[remarkMath, remarkGfm]}
           rehypePlugins={[
@@ -233,6 +266,27 @@ export function MathRenderer({
         </ReactMarkdown>
       </LocalMathErrorBoundary>
       </React.Fragment>
+    );
+  };
+
+  return (
+    <ContainerTag className={containerClass}>
+      {rawSegments.map((seg, idx) => {
+        if (!seg) return null;
+        if (/<svg[\s\S]*?<\/svg>/i.test(seg)) {
+          const safeSvg = parseSafeSvgMarkup(seg);
+          if (safeSvg) {
+            return (
+              <span
+                key={`svg-${idx}`}
+                className="block my-2.5 p-2 rounded-lg border border-slate-200 bg-white text-center shadow-xs overflow-x-auto"
+                dangerouslySetInnerHTML={{ __html: safeSvg }}
+              />
+            );
+          }
+        }
+        return renderMarkdownBlock(seg, idx);
+      })}
     </ContainerTag>
   );
 }

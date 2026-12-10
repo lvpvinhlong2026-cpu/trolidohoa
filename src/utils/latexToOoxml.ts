@@ -33,7 +33,26 @@ export function latexToOmmlFragment(latex: string): string | null {
       .replace(/\s+xmlns:w="[^"]*"/g, '')
       .replace(/<m:sty\s+m:val="undefined"\s*\/>/g, '')
       .replace(/\s+[a-zA-Z0-9_:]+="undefined"/g, '')
-      .replace(/<w:rPr\s*\/>(?=<m:rPr>)/g, '');
+      .replace(/<w:rPr\s*\/>(?=<m:rPr>)/g, '')
+      // Loại bỏ mọi thuộc tính nền xám / highlight quanh thẻ công thức <m:oMath>
+      .replace(/<w:shd\b[^>]*\/?>/gi, '')
+      .replace(/<w:highlight\b[^>]*\/?>/gi, '')
+      .replace(/\s+background-color\s*:\s*[^;"']+;?/gi, '')
+      // mathml2omml không tự escape <, >, & bên trong <m:t> và m:val="..." -> làm hỏng XML của Word
+      .replace(/<m:t([^>]*)>([\s\S]*?)<\/m:t>/g, (_m, attrs, inner) => {
+        const safeInner = inner
+          .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        return `<m:t${attrs}>${safeInner}</m:t>`;
+      })
+      .replace(/m:val="([^"]*)"/g, (_m, val) => {
+        const safeVal = val
+          .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        return `m:val="${safeVal}"`;
+      });
     return omml;
   } catch {
     return null;
@@ -135,6 +154,8 @@ export interface WordParagraphOoxmlOptions {
   tabStopsTwips?: number[];
   /** Chế độ công thức: 'omml' (mặc định) hoặc 'mathtype' */
   formulaMode?: 'omml' | 'mathtype' | 'latex';
+  /** Cỡ chữ mặc định trong Word (12pt hoặc 13pt) */
+  fontSizePt?: 12 | 13;
 }
 
 export interface WordMultiOptionItem {
@@ -159,19 +180,20 @@ export function buildOoxmlRunsForSegment(
   underlineLabel = false,
   boldPrefix = false,
   formulaMode: 'omml' | 'mathtype' | 'latex' = 'omml',
-  mtCollector?: MathTypeCollector
+  mtCollector?: MathTypeCollector,
+  fontSizePt: 12 | 13 = 12
 ): string[] {
   const runs: string[] = [];
 
   let rest = line;
   let inBold = false;
-  let fontSizeHalfPt = 24;
+  let fontSizeHalfPt = fontSizePt * 2;
 
   // Xử lý tiêu đề Markdown (#, ##, ###) và bullet (*, -)
   const headingMatch = rest.match(/^\s*(#{1,3})\s+(.+)$/);
   if (headingMatch) {
     inBold = true;
-    fontSizeHalfPt = headingMatch[1].length === 1 ? 26 : 24;
+    fontSizeHalfPt = headingMatch[1].length === 1 ? fontSizePt * 2 + 2 : fontSizePt * 2;
     rest = headingMatch[2].trim();
   } else if (/^\s*[-*]\s+/.test(rest)) {
     rest = rest.replace(/^\s*[-*]\s+/, '• ');
@@ -218,6 +240,34 @@ export function buildOoxmlRunsForSegment(
           runs.push(omml);
           continue;
         }
+      }
+    }
+
+    if (!isDisplay && !isInline && formulaMode !== 'latex') {
+      const bareLatexRe = /(\\\{[^}\n]+\\\}|\\[a-zA-Z]{2,}(?:\{[^{}\n]*\})*)/g;
+      if (bareLatexRe.test(part)) {
+        bareLatexRe.lastIndex = 0;
+        const subParts = part.split(bareLatexRe);
+        for (const sub of subParts) {
+          if (!sub) continue;
+          if (/^(?:\\\{[^}\n]+\\\}|\\[a-zA-Z]{2,}(?:\{[^{}\n]*\})*)$/.test(sub)) {
+            const omml = latexToOmmlFragment(sub);
+            if (omml) {
+              runs.push(omml);
+              continue;
+            }
+          }
+          const boldSegments = sub.split(/(\*\*)/g);
+          for (const seg of boldSegments) {
+            if (!seg) continue;
+            if (seg === '**') {
+              inBold = !inBold;
+              continue;
+            }
+            runs.push(makeTextRun(seg, inBold, fontSizeHalfPt));
+          }
+        }
+        continue;
       }
     }
 
@@ -333,9 +383,9 @@ export function buildWordParagraphOoxml(
   line: string,
   options: WordParagraphOoxmlOptions = {}
 ): string {
-  const { underlineLabel = false, boldPrefix = false, formulaMode = 'omml' } = options;
+  const { underlineLabel = false, boldPrefix = false, formulaMode = 'omml', fontSizePt = 12 } = options;
   const mtCollector = formulaMode === 'mathtype' ? createLocalMathTypeCollector() : undefined;
-  const runs = buildOoxmlRunsForSegment(line, underlineLabel, boldPrefix, formulaMode, mtCollector);
+  const runs = buildOoxmlRunsForSegment(line, underlineLabel, boldPrefix, formulaMode, mtCollector, fontSizePt);
   const pPr = buildParagraphPropertiesXml(options);
   return wrapParagraphOoxml(pPr, runs.join(''), mtCollector);
 }
@@ -347,7 +397,7 @@ export function buildWordMultiOptionParagraphOoxml(
   items: WordMultiOptionItem[],
   options: WordParagraphOoxmlOptions = {}
 ): string {
-  const { formulaMode = 'omml' } = options;
+  const { formulaMode = 'omml', fontSizePt = 12 } = options;
   const mtCollector = formulaMode === 'mathtype' ? createLocalMathTypeCollector() : undefined;
   const allRuns: string[] = [];
   items.forEach((item, idx) => {
@@ -360,7 +410,8 @@ export function buildWordMultiOptionParagraphOoxml(
         Boolean(item.underlineLabel),
         item.boldPrefix ?? true,
         formulaMode,
-        mtCollector
+        mtCollector,
+        fontSizePt
       )
     );
   });

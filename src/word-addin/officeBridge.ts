@@ -11,6 +11,7 @@ import {
   renderParabolicArchAsset,
   stripRedundantMarkdownBbt,
 } from '../utils/aiVisualRenderer';
+import { svgStringToPngDataUrl } from '../utils/lessonFileExtractor';
 
 declare global {
   interface Window {
@@ -254,6 +255,7 @@ export interface InsertAiContentOptions {
   underlineCorrect: boolean;
   autoDrawGraphs: boolean;
   widthCm?: number;
+  fontSizePt?: 12 | 13;
   transformText?: (text: string) => string;
   renderVisualBlob?: (kind: 'graph' | 'bbt', expr: string) => Promise<Blob | null>;
   uploadedImages?: { id: string; dataUrl: string }[];
@@ -354,64 +356,10 @@ export function layoutMcqOptions(opts: ParsedOptionLine[]): {
  * Chuyển đổi mã SVG hình vẽ hình học sang chuỗi base64 PNG nền trắng độ phân giải cao (3x) để chèn vào Word.
  */
 export async function svgMarkupToPngBase64(svgMarkup: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    try {
-      let width = 320;
-      let height = 220;
-      const vbMatch = svgMarkup.match(/viewBox\s*=\s*["']\s*([\d.-]+)[\s,]+([\d.-]+)[\s,]+([\d.-]+)[\s,]+([\d.-]+)\s*["']/i);
-      if (vbMatch) {
-        const vbW = Number(vbMatch[3]);
-        const vbH = Number(vbMatch[4]);
-        if (vbW > 0 && vbH > 0) {
-          width = vbW;
-          height = vbH;
-        }
-      }
-
-      const normalizedSvg = /xmlns\s*=/.test(svgMarkup)
-        ? svgMarkup
-        : svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-      const svgBlob = new Blob([normalizedSvg], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(svgBlob);
-      const img = new Image();
-
-      img.onload = () => {
-        try {
-          const w = img.naturalWidth > 0 ? img.naturalWidth : width;
-          const h = img.naturalHeight > 0 ? img.naturalHeight : height;
-          const scale = 3;
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(w * scale);
-          canvas.height = Math.round(h * scale);
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            URL.revokeObjectURL(url);
-            resolve(null);
-            return;
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.scale(scale, scale);
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/png');
-          URL.revokeObjectURL(url);
-          resolve(dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl);
-        } catch {
-          URL.revokeObjectURL(url);
-          resolve(null);
-        }
-      };
-
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        resolve(null);
-      };
-
-      img.src = url;
-    } catch {
-      resolve(null);
-    }
-  });
+  const dataUrl = await svgStringToPngDataUrl(svgMarkup);
+  if (!dataUrl) return null;
+  const commaIdx = dataUrl.indexOf(',');
+  return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
 }
 
 /**
@@ -427,6 +375,7 @@ export async function insertAiContentIntoWord(
     underlineCorrect,
     autoDrawGraphs,
     widthCm = 7,
+    fontSizePt = 12,
     transformText,
     renderVisualBlob,
     uploadedImages = [],
@@ -441,7 +390,7 @@ export async function insertAiContentIntoWord(
   const sanitizedContent = autoDrawGraphs ? stripRedundantMarkdownBbt(rawContent) : rawContent;
   const withSvgPlaceholders = sanitizedContent
     .replace(/\r\n/g, '\n')
-    .replace(/\[(?:VẼ_HÌNH|VE_HINH)\s*:\s*(<svg[\s\S]*?<\/svg>)\s*\]/gi, (_m, svgCode) => {
+    .replace(/\[(?:VẼ_HÌNH|VE_HINH|DRAW_GEOMETRY|SVG)\s*[:\]]\s*(<svg[\s\S]*?<\/svg>)\s*\]?/gi, (_m, svgCode) => {
       const idx = svgBlocks.length;
       svgBlocks.push(svgCode);
       return `\n[SVG_HÌNH_${idx}]\n`;
@@ -460,9 +409,8 @@ export async function insertAiContentIntoWord(
   let imagesInserted = 0;
 
   if (typeof window !== 'undefined' && window.Word && typeof window.Word.run === 'function') {
-    // Ưu tiên chèn trực tiếp gói .docx hoàn chỉnh qua insertFileFromBase64 khi dùng MathType/OMML
-    // vì Word hỗ trợ đầy đủ OLE Equation.DSMT4 và ảnh nhúng trong .docx (insertOoxml thường từ chối OLE).
-    if (formulaMode === 'mathtype' || formulaMode === 'omml') {
+    // Ưu tiên chèn trực tiếp gói .docx hoàn chỉnh qua insertFileFromBase64 (giữ đúng bố cục, đậm/gạch chân, Equation/LaTeX)
+    if (formulaMode === 'mathtype' || formulaMode === 'omml' || formulaMode === 'latex') {
       try {
         const { exportExamToDocxBlob } = await import('../utils/docxExporter');
         const docxBlob = await exportExamToDocxBlob(rawContent, {
@@ -470,6 +418,7 @@ export async function insertAiContentIntoWord(
           underlineCorrect,
           autoDrawGraphs,
           widthCm,
+          fontSizePt,
           renderVisualBlob,
           uploadedImages,
         });
@@ -495,6 +444,8 @@ export async function insertAiContentIntoWord(
               message:
                 formulaMode === 'mathtype'
                   ? 'Đã chèn nội dung kèm công thức MathType vào tài liệu Word!'
+                  : formulaMode === 'latex'
+                  ? 'Đã chèn nội dung dạng LaTeX ($...$) vào tài liệu Word!'
                   : 'Đã chèn nội dung kèm công thức Equation vào tài liệu Word!',
               imagesInserted: 0,
             };

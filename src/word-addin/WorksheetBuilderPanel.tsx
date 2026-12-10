@@ -33,11 +33,13 @@ import {
 import {
   DEFAULT_GEMINI_MODELS,
   discoverDirectModels,
+  fetchWithRetry,
   formatFriendlyGeminiError,
   INVALID_LEGACY_MODELS,
   isFreeTierUnavailableError,
   isQuotaError,
   readStoredApiKeys,
+  splitTextIntoChunks,
   STORAGE_KEYS_ID,
   STORAGE_MODEL_ID,
 } from '../utils/geminiClientHelpers';
@@ -130,6 +132,7 @@ export default function WorksheetBuilderPanel({
   const [streamedChars, setStreamedChars] = useState<number>(0);
   const activeAbortRef = useRef<AbortController | null>(null);
   const [formulaMode, setFormulaMode] = useState<WordFormulaMode>('omml');
+  const [fontSizePt, setFontSizePt] = useState<12 | 13>(12);
   const [isInserting, setIsInserting] = useState<boolean>(false);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [resultText, setResultText] = useState<string>('');
@@ -307,8 +310,8 @@ export default function WorksheetBuilderPanel({
       lessonText.trim() || lessonImages.length > 0
     );
     const wsGroundingRule = hasUploadedLesson
-      ? '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (CÓ TỆP TẢI LÊN): Tuyệt đối dựa hoàn toàn vào kiến thức, định nghĩa, công thức và ví dụ trong tệp bài học đã tải lên; TUYỆT ĐỐI KHÔNG tự ý sáng tác kiến thức ngoài tệp.'
-      : '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (KHÔNG CÓ TỆP TẢI LÊN): Tuyệt đối bám sát nội dung, thuật ngữ và chuẩn kiến thức của bộ sách giáo khoa "Kết nối tri thức với cuộc sống" (Chương trình GDPT 2018).';
+      ? '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (CÓ TỆP TẢI LÊN): Tuyệt đối dựa hoàn toàn vào kiến thức, định nghĩa, công thức và ví dụ trong tệp bài học đã tải lên theo chuẩn SGK "Kết nối tri thức với cuộc sống" (GDPT 2018), không dùng kiến thức đã giảm tải của chương trình cũ (2006). Nếu thiếu dữ kiện hoặc ảnh mờ, dừng lại và báo đúng mẫu: "⚠️ Thông tin chưa đủ cơ sở xác thực: [Nêu rõ phần thiếu/mờ]. Vui lòng bổ sung hoặc tải lên tài liệu gốc để hệ thống xử lý chính xác."'
+      : '- NGUYÊN TẮC NGUỒN KIẾN THỨC BẮT BUỘC (KHÔNG CÓ TỆP TẢI LÊN): Tuyệt đối bám sát nội dung, thuật ngữ và chuẩn kiến thức của bộ sách giáo khoa "Kết nối tri thức với cuộc sống" (Chương trình GDPT 2018), không dùng kiến thức đã giảm tải của chương trình cũ (2006).';
 
     return [
       roleLine,
@@ -337,7 +340,8 @@ export default function WorksheetBuilderPanel({
       '  + TUYỆT ĐỐI KHÔNG dùng bảng Markdown (`| x | y\' | y |`) để vẽ bảng biến thiên.',
       '  + Khi cần Bảng biến thiên hoặc Đồ thị của một hàm số cụ thể (bậc 2, bậc 3, trùng phương, phân thức 1/1 hoặc 2/1), BẮT BUỘC đặt 1 dòng riêng với cú pháp đại số thuần túy (KHÔNG dùng `\\frac`): `[VẼ_BBT: biểu_thức_f(x)]` hoặc `[VẼ_ĐỒ_THỊ: biểu_thức_f(x)]` (ví dụ: `[VẼ_BBT: x^3 - 3x^2 + 2]`, `[VẼ_ĐỒ_THỊ: (x^2-2x+2)/(x-1)]`).',
       '  + Nếu bài toán thực tế về cổng / vòm parabol (cổng chào, giàn giáo, khung cửa, xe tải đi qua hầm...), TUYỆT ĐỐI KHÔNG tự viết `<svg>` bằng tay mà BẮT BUỘC đặt 1 dòng riêng: `[VẼ_CỔNG_PARABOL: width=8 | height=? | innerWidth=4 | innerHeight=3 | labels=A,B,C,D | unit=m]` (hoặc `pointDist=1 | pointHeight=3 | labels=A,B,M | unit=m`) để hệ thống tự giải phương trình và vẽ chính xác 100%. Khi `CD > 0`, viết "chạm vào thành cổng parabol" (không viết "chạm đỉnh parabol").',
-      '  + Khi cần hình vẽ Hình học khác (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG đen trắng chuẩn trên nền trắng đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất `stroke-dasharray="5,4"`, không tô màu đỏ/xanh lòe loẹt, tên đỉnh `<text>` cỡ 14px đặt lệch ra ngoài ít nhất 10px không đè nét vẽ. Với đường cong `M x1 y1 Q x0 yc x2 y2` thì `yc = 2*y_đỉnh - y1`. TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến như để 3 điểm S, A, B thẳng hàng hay tam giác thường thành cân/vuông/đều; phải chọn phối cảnh 3D tách biệt các cạnh, vd đáy A(95,120), D(275,120), B(45,190), C(225,190), S(135,28), và tính toán chính xác tọa độ toán học cho trung điểm, trọng tâm, giao điểm trước khi xuất SVG).',
+      '  + CHUẨN THUẬT NGỮ HÌNH HỌC KHÔNG GIAN LỚP 11 (SGK Kết nối tri thức với cuộc sống): Đối với các bài toán hình học không gian tổng hợp (tính góc, khoảng cách, thể tích khối chóp/lăng trụ), TUYỆT ĐỐI KHÔNG thêm cụm từ "Trong không gian với hệ tọa độ Oxyz" vào đầu đề bài (chỉ dùng Oxyz cho bài toán tọa độ lớp 12).',
+      '  + Khi cần hình vẽ Hình học khác (tam giác, đường tròn, hình chóp, lăng trụ, hình hộp...) mà không cắt từ ảnh SGK, hãy tự vẽ bằng khối SVG đen trắng chuẩn trên nền trắng hoặc trong suốt đặt trong thẻ:\n    [VẼ_HÌNH:\n    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">...</svg>\n    ]\n    (nét chính `#111827` `stroke-width="1.8"`, nét khuất BẮT BUỘC `stroke-dasharray="4 4"`, không tô màu đỏ/xanh lòe loẹt, BẮT BUỘC có đủ thẻ `<text>` ghi rõ tên đầy đủ các đỉnh cỡ 14px đặt lệch ra ngoài ít nhất 10px không đè nét vẽ và ký hiệu góc vuông tại các góc vuông. Với đường cong `M x1 y1 Q x0 yc x2 y2` thì `yc = 2*y_đỉnh - y1`. TUYỆT ĐỐI KHÔNG vẽ rơi vào trường hợp đặc biệt/suy biến như để 3 điểm S, A, B thẳng hàng hay tam giác thường thành cân/vuông/đều; phải chọn phối cảnh 3D tách biệt các cạnh, vd đáy A(95,120), D(275,120), B(45,190), C(225,190), S(135,28), và tính toán chính xác tọa độ toán học cho trung điểm, trọng tâm, giao điểm trước khi xuất SVG).',
       imageList
         ? `- TỰ ĐỘNG CẮT HÌNH ẢNH CẦN THIẾT TỪ TÀI LIỆU ĐÃ TẢI LÊN (Hiện có: ${imageList}):\n` +
           '  + Nếu ảnh đính kèm là cả trang sách giáo khoa / trang PDF hoặc chứa nhiều hình lẫn chữ, TUYỆT ĐỐI KHÔNG chèn nguyên cả trang (không viết [HÌNH_1]).\n' +
@@ -346,7 +350,15 @@ export default function WorksheetBuilderPanel({
           '    (trong đó số_ảnh là 1, 2, 3... theo thứ tự ảnh đính kèm; ymin, xmin, ymax, xmax là tọa độ khung hình chuẩn hóa từ 0 đến 1000, ôm SÁT mép hình vẽ và nhãn tên hình nếu cần, KHÔNG lấy dư khoảng trắng bên dưới và KHÔNG dính chữ văn bản xung quanh, ví dụ: [CẮT_HÌNH: 1 | 35, 730, 195, 910 | Hình 1.2: Đồ thị y = x^2]).\n' +
           '  + Chỉ dùng trực tiếp [HÌNH_1] nếu ảnh đó đã là một hình vẽ đơn lẻ sẵn (không phải cả trang sách).'
         : '',
-      lessonText ? `\nNội dung bài học / SGK tải lên:\n${lessonText}` : '',
+      (() => {
+        if (!lessonText.trim()) return '';
+        const chunks = splitTextIntoChunks(lessonText, 12000);
+        const boundedLesson =
+          chunks.length <= 2
+            ? chunks.join('\n\n')
+            : `${chunks[0]}\n\n[...Đã chia nhỏ tài liệu dài (${chunks.length} phần) để đảm bảo xử lý ổn định...]\n\n${chunks[chunks.length - 1]}`;
+        return `\nNội dung bài học / SGK tải lên:\n${boundedLesson}`;
+      })(),
       extraNote.trim() ? `\nGhi chú thêm của giáo viên:\n${extraNote.trim()}` : '',
     ]
       .filter(Boolean)
@@ -402,10 +414,10 @@ export default function WorksheetBuilderPanel({
         const supportsThinking = /(?:2\.5|3\.)/i.test(model);
         const attemptConfigs: Record<string, any>[] = supportsThinking
           ? [
-              { temperature: 0.35, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 } },
-              { temperature: 0.35, maxOutputTokens: 8192 },
+              { temperature: 0.15, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 } },
+              { temperature: 0.15, maxOutputTokens: 8192 },
             ]
-          : [{ temperature: 0.35, maxOutputTokens: 8192 }];
+          : [{ temperature: 0.15, maxOutputTokens: 8192 }];
 
         for (const genConfig of attemptConfigs) {
           if (outerSignal.aborted) {
@@ -435,7 +447,7 @@ export default function WorksheetBuilderPanel({
 
           try {
             const sseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
-            const r = await fetch(sseUrl, {
+            const r = await fetchWithRetry(sseUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: reqController.signal,
@@ -546,7 +558,7 @@ export default function WorksheetBuilderPanel({
               reqController.abort();
             }, 90000);
             const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-            const rFallback = await fetch(fallbackUrl, {
+            const rFallback = await fetchWithRetry(fallbackUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: reqController.signal,
@@ -749,7 +761,7 @@ export default function WorksheetBuilderPanel({
     resetServerIdleTimer();
 
     try {
-      const res = await fetch('/api/gemini', {
+      const res = await fetchWithRetry('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: reqController.signal,
@@ -759,7 +771,7 @@ export default function WorksheetBuilderPanel({
           apiKey: !directQuotaErr && apiKeysText.trim() ? apiKeysText.trim() : undefined,
           imageBase64: compressedImages[0] || undefined,
           imagesBase64: compressedImages.length > 0 ? compressedImages : undefined,
-          temperature: 0.35,
+          temperature: 0.15,
           maxOutputTokens: 8192,
           stream: true,
         }),
@@ -882,6 +894,7 @@ export default function WorksheetBuilderPanel({
         underlineCorrect: false,
         autoDrawGraphs: true,
         widthCm: widthCm || 7,
+        fontSizePt,
         transformText: formulaMode === 'unicode' ? convertLatexToUnicode : undefined,
         renderVisualBlob:
           renderVisualBlob ??
@@ -915,13 +928,13 @@ export default function WorksheetBuilderPanel({
     if (!resultText.trim()) return;
     setIsExportingDocx(true);
     try {
-      const docxFormulaMode: WordFormulaMode =
-        formulaMode === 'latex' ? 'omml' : formulaMode;
+      const docxFormulaMode: WordFormulaMode = formulaMode;
       const blob = await exportExamToDocxBlob(resultText, {
         formulaMode: docxFormulaMode,
         underlineCorrect: false,
         autoDrawGraphs: true,
         widthCm: widthCm || 7,
+        fontSizePt,
         renderVisualBlob:
           renderVisualBlob ??
           (async (kind, expr) => {
@@ -959,7 +972,7 @@ export default function WorksheetBuilderPanel({
       {/* 1. Thanh tiêu đề & API Key */}
       <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2.5">
         <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0d7377]">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0066CC]">
             <ClipboardList className="w-4 h-4" />
             <span>Thiết kế Phiếu học tập (GDPT 2018)</span>
           </div>
@@ -987,7 +1000,7 @@ export default function WorksheetBuilderPanel({
                 href="https://aistudio.google.com/app/apikey"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0d7377] hover:underline"
+                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066CC] hover:underline"
               >
                 <span>Lấy Key</span>
                 <ExternalLink className="w-2.5 h-2.5" />
@@ -998,7 +1011,7 @@ export default function WorksheetBuilderPanel({
               onChange={(e) => handleSaveApiKeys(e.target.value)}
               rows={2}
               placeholder="AIzaSy..."
-              className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-mono focus:outline-none focus:border-[#0d7377]"
+              className="w-full px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-mono focus:outline-none focus:border-[#0066CC]"
             />
           </div>
         )}
@@ -1007,14 +1020,14 @@ export default function WorksheetBuilderPanel({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[10.5px] font-bold text-slate-700 flex items-center gap-1">
-              <BookOpen className="w-3.5 h-3.5 text-[#0d7377]" />
+              <BookOpen className="w-3.5 h-3.5 text-[#0066CC]" />
               <span>1. Nguồn bài học / Sách giáo khoa</span>
             </span>
             {!hidePasteButton && (
               <button
                 type="button"
                 onClick={handlePasteImage}
-                className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0d7377] flex items-center gap-1"
+                className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-[10px] font-semibold text-[#0066CC] flex items-center gap-1"
               >
                 <ClipboardPaste className="w-3 h-3" />
                 <span>Dán ảnh</span>
@@ -1022,14 +1035,14 @@ export default function WorksheetBuilderPanel({
             )}
           </div>
 
-          <label className="w-full border border-dashed border-[#0d7377]/50 hover:border-[#0d7377] bg-teal-50/40 hover:bg-teal-50/70 rounded-lg p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+          <label className="w-full border border-dashed border-[#0066CC]/50 hover:border-[#0066CC] bg-teal-50/40 hover:bg-teal-50/70 rounded-lg p-2.5 flex items-center justify-center gap-2 cursor-pointer transition-colors">
             {isExtracting ? (
-              <Loader2 className="w-4 h-4 animate-spin text-[#0d7377]" />
+              <Loader2 className="w-4 h-4 animate-spin text-[#0066CC]" />
             ) : (
-              <Upload className="w-4 h-4 text-[#0d7377]" />
+              <Upload className="w-4 h-4 text-[#0066CC]" />
             )}
             <div className="text-center">
-              <div className="text-[11px] font-bold text-[#0d7377]">
+              <div className="text-[11px] font-bold text-[#0066CC]">
                 {isExtracting
                   ? 'Đang đọc nội dung & hình ảnh...'
                   : 'Tải tệp bài học / SGK (.doc, .docx, .pdf, Ảnh)'}
@@ -1050,7 +1063,7 @@ export default function WorksheetBuilderPanel({
           {(lessonFileName || lessonImages.length > 0) && (
             <div className="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
               <div className="min-w-0 text-[10.5px] text-slate-700 truncate flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-[#0d7377] shrink-0" />
+                <FileText className="w-3.5 h-3.5 text-[#0066CC] shrink-0" />
                 <b className="truncate">{lessonFileName || 'Tài liệu đã nạp'}</b>
                 {lessonText ? <span>• {lessonText.length} ký tự</span> : null}
                 {lessonImages.length > 0 ? (
@@ -1117,7 +1130,7 @@ export default function WorksheetBuilderPanel({
                   type="checkbox"
                   checked={includeTheory}
                   onChange={(e) => setIncludeTheory(e.target.checked)}
-                  className="accent-[#0d7377]"
+                  className="accent-[#0066CC]"
                 />
                 <span>Tóm tắt lí thuyết</span>
               </label>
@@ -1127,7 +1140,7 @@ export default function WorksheetBuilderPanel({
                   type="checkbox"
                   checked={includeFillBlanks}
                   onChange={(e) => setIncludeFillBlanks(e.target.checked)}
-                  className="accent-[#0d7377]"
+                  className="accent-[#0066CC]"
                 />
                 <span>Ô điền khuyết (...)</span>
               </label>
@@ -1137,7 +1150,7 @@ export default function WorksheetBuilderPanel({
                   type="checkbox"
                   checked={includeHomework}
                   onChange={(e) => setIncludeHomework(e.target.checked)}
-                  className="accent-[#0d7377]"
+                  className="accent-[#0066CC]"
                 />
                 <span>Bài tập về nhà</span>
               </label>
@@ -1164,7 +1177,7 @@ export default function WorksheetBuilderPanel({
                     onChange={(e) =>
                       setLevels((prev) => ({ ...prev, [key]: e.target.checked }))
                     }
-                    className="accent-[#0d7377]"
+                    className="accent-[#0066CC]"
                   />
                   <span>{label}</span>
                 </label>
@@ -1176,7 +1189,7 @@ export default function WorksheetBuilderPanel({
             value={extraNote}
             onChange={(e) => setExtraNote(e.target.value)}
             rows={2}
-            className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0d7377]"
+            className="w-full px-2 py-1.5 rounded border border-slate-300 text-[11px] focus:outline-none focus:border-[#0066CC]"
             placeholder="Ghi chú thêm nếu cần (không bắt buộc, VD: tập trung phần tìm tiệm cận, thêm 2 ví dụ minh họa)..."
           />
         </div>
@@ -1184,16 +1197,27 @@ export default function WorksheetBuilderPanel({
         {/* Định dạng công thức xuất ra Word */}
         <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
           <span className="font-medium">Định dạng công thức:</span>
-          <select
-            value={formulaMode}
-            onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
-            className="px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-700"
-            title="Định dạng công thức khi chèn vào Word hoặc tải .docx"
-          >
-            <option value="omml">Equation Word (Tự động)</option>
-            <option value="latex">LaTeX (MathType Alt+\)</option>
-            <option value="unicode">Unicode</option>
-          </select>
+          <div className="flex items-center gap-1">
+            <select
+              value={formulaMode}
+              onChange={(e) => setFormulaMode(e.target.value as WordFormulaMode)}
+              className="px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-700"
+              title="Định dạng công thức khi chèn vào Word hoặc tải .docx"
+            >
+              <option value="omml">Equation Word (Tự động)</option>
+              <option value="latex">LaTeX (MathType Alt+\)</option>
+              <option value="unicode">Unicode</option>
+            </select>
+            <select
+              value={fontSizePt}
+              onChange={(e) => setFontSizePt(Number(e.target.value) === 13 ? 13 : 12)}
+              className="px-1 py-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-medium text-slate-700"
+              title="Cỡ chữ Times New Roman khi xuất Word"
+            >
+              <option value={12}>12pt</option>
+              <option value={13}>13pt</option>
+            </select>
+          </div>
         </div>
 
         {/* Nút tạo phiếu */}
@@ -1202,7 +1226,7 @@ export default function WorksheetBuilderPanel({
             type="button"
             onClick={handleGenerateWorksheet}
             disabled={isGenerating}
-            className="flex-1 py-2 px-3 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
+            className="flex-1 py-2 px-3 rounded-md bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-60 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors"
           >
             {isGenerating ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1262,7 +1286,7 @@ export default function WorksheetBuilderPanel({
                   href="https://aistudio.google.com/app/apikey"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0d7377] font-semibold"
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-50 text-[#0066CC] font-semibold"
                 >
                   <span>Lấy API Key miễn phí</span>
                   <ExternalLink className="w-2.5 h-2.5" />
@@ -1277,7 +1301,7 @@ export default function WorksheetBuilderPanel({
       {resultText && (
         <div className="bg-white rounded-lg border border-slate-200 p-2.5 shadow-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="flex items-center gap-1 font-bold text-[11px] text-[#0d7377]">
+            <span className="flex items-center gap-1 font-bold text-[11px] text-[#0066CC]">
               <ClipboardList className="w-3.5 h-3.5" />
               <span>Phiếu học tập đã tạo</span>
             </span>
@@ -1287,7 +1311,7 @@ export default function WorksheetBuilderPanel({
                 onClick={() => setViewMode('preview')}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
                   viewMode === 'preview'
-                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    ? 'bg-[#0066CC] text-white border-[#0066CC]'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -1299,7 +1323,7 @@ export default function WorksheetBuilderPanel({
                 onClick={() => setViewMode('raw')}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 border transition-colors ${
                   viewMode === 'raw'
-                    ? 'bg-[#0d7377] text-white border-[#0d7377]'
+                    ? 'bg-[#0066CC] text-white border-[#0066CC]'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -1350,7 +1374,7 @@ export default function WorksheetBuilderPanel({
               value={resultText}
               onChange={(e) => setResultText(e.target.value)}
               rows={10}
-              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0d7377]"
+              className="w-full px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-sans leading-relaxed focus:outline-none focus:border-[#0066CC]"
             />
           )}
 
@@ -1373,7 +1397,7 @@ export default function WorksheetBuilderPanel({
               onClick={handleDownloadDocx}
               disabled={isExportingDocx}
               title="Tải file Word (.docx) chứa trực tiếp công thức đã chọn"
-              className="px-2.5 py-2 rounded-md bg-[#0d7377] hover:bg-[#0a5c5f] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
+              className="px-2.5 py-2 rounded-md bg-[#0066CC] hover:bg-[#0052A3] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1 transition-colors"
             >
               {isExportingDocx ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

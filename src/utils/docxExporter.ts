@@ -92,6 +92,7 @@ export async function exportExamToDocxBlob(
     underlineCorrect,
     autoDrawGraphs,
     widthCm = 7,
+    fontSizePt = 12,
     renderVisualBlob,
     uploadedImages = [],
   } = options;
@@ -104,7 +105,7 @@ export async function exportExamToDocxBlob(
   const sanitizedContent = autoDrawGraphs ? stripRedundantMarkdownBbt(rawContent) : rawContent;
   const withSvgPlaceholders = sanitizedContent
     .replace(/\r\n/g, '\n')
-    .replace(/\[(?:VẼ_HÌNH|VE_HINH)\s*:\s*(<svg[\s\S]*?<\/svg>)\s*\]/gi, (_m, svgCode) => {
+    .replace(/\[(?:VẼ_HÌNH|VE_HINH|DRAW_GEOMETRY|SVG)\s*[:\]]\s*(<svg[\s\S]*?<\/svg>)\s*\]?/gi, (_m, svgCode) => {
       const idx = svgBlocks.length;
       svgBlocks.push(svgCode);
       return `\n[SVG_HÌNH_${idx}]\n`;
@@ -219,7 +220,8 @@ export async function exportExamToDocxBlob(
               opt.isCorrect && underlineCorrect,
               true,
               ooxmlFormulaMode,
-              mtCollector
+              mtCollector,
+              fontSizePt
             )
           );
         });
@@ -248,7 +250,8 @@ export async function exportExamToDocxBlob(
       isCorrectLine && underlineCorrect,
       isQuestionHeader || isOptionLine,
       ooxmlFormulaMode,
-      mtCollector
+      mtCollector,
+      fontSizePt
     );
     const pPr = buildParagraphPropertiesXml({
       indentLeftTwips: isOptionLine ? 280 : 0,
@@ -293,10 +296,15 @@ export async function exportExamToDocxBlob(
 ${docRelsItems.join('\n')}
 </Relationships>`;
 
+  const cleanedParagraphs = paragraphsXml
+    .join('\n    ')
+    .replace(/<w:shd\b[^>]*\/?>/gi, '')
+    .replace(/<w:highlight\b[^>]*\/?>/gi, '');
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
   <w:body>
-    ${paragraphsXml.join('\n    ')}
+    ${cleanedParagraphs}
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/>
