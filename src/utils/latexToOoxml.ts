@@ -39,7 +39,7 @@ export function latexToOmmlFragment(latex: string): string | null {
       .replace(/<w:highlight\b[^>]*\/?>/gi, '')
       .replace(/\s+background-color\s*:\s*[^;"']+;?/gi, '')
       // mathml2omml không tự escape <, >, & bên trong <m:t> và m:val="..." -> làm hỏng XML của Word
-      .replace(/<m:t([^>]*)>([\s\S]*?)<\/m:t>/g, (_m, attrs, inner) => {
+      .replace(/<m:t((?:\s[^>]*)?)>([\s\S]*?)<\/m:t>/g, (_m, attrs, inner) => {
         const safeInner = inner
           .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;')
           .replace(/</g, '&lt;')
